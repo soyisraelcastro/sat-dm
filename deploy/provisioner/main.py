@@ -10,7 +10,10 @@ agente vía POST /auth/adopt-session.
 
 También registra cuentas nuevas desde la web (por código o con contraseña): la
 prueba de 15 días la arranca sola `/api/desktop/license` en la primera
-validación, igual que en la desktop. Antiabuso: límite por IP y por correo,
+validación, igual que en la desktop. Sin plan (prueba terminada) responde 403
+con `motivo: "sin_plan"` y la sesión del usuario para que el login de la web
+cobre directo contra todoconta-apps: el checkout de /suscripcion vive detrás
+del agente, que no se enciende sin plan. Antiabuso: límite por IP y por correo,
 dominios de correo desechables bloqueados y un tope de contenedores NUEVOS
 (`MAX_AGENTES`); quien ya tiene su espacio siempre entra.
 
@@ -218,11 +221,19 @@ class ErrorGotrue(HTTPException):
 
 
 class ErrorProvision(HTTPException):
-    """Error con `motivo` legible por la UI (p. ej. "capacidad")."""
+    """Error con `motivo` legible por la UI (p. ej. "capacidad" o "sin_plan").
 
-    def __init__(self, status_code: int, detail: str, motivo: str):
+    `extra` son campos adicionales del cuerpo (p. ej. la sesión para pagar del
+    403 sin plan). Nunca se loguean: pueden traer el token del usuario.
+    """
+
+    def __init__(self, status_code: int, detail: str, motivo: str, extra: Optional[dict] = None):
         super().__init__(status_code=status_code, detail=detail)
         self.motivo = motivo
+        self.extra = extra or {}
+
+    def __repr__(self) -> str:  # sin `extra`: no filtrar el token a un log por accidente
+        return f"ErrorProvision(status_code={self.status_code}, motivo={self.motivo!r})"
 
 
 def _error_gotrue(resp: requests.Response) -> ErrorGotrue:
@@ -309,8 +320,62 @@ def _plan_da_acceso(lic: dict) -> bool:
     )
 
 
-def _validar_licencia(access_token: str, email: Optional[str]) -> None:
-    """403 si la cuenta no tiene plan que dé acceso a la versión web."""
+MENSAJE_SIN_PLAN = (
+    "Tu prueba de TodoConta terminó o tu plan no está activo. "
+    "Elige tu plan para seguir en la web."
+)
+
+
+def _expira_jwt(access_token: str) -> Optional[int]:
+    """`exp` (epoch, segundos) del JWT de Supabase, o None si no se puede leer.
+
+    Solo informa a la UI cuándo deja de servir el token para pagar; no valida
+    la firma (eso lo hace quien lo recibe, todoconta-apps).
+    """
+    try:
+        carga = access_token.split(".")[1]
+        carga += "=" * (-len(carga) % 4)
+        exp = json.loads(base64.urlsafe_b64decode(carga)).get("exp")
+    except (IndexError, ValueError, TypeError, AttributeError):
+        return None
+    return int(exp) if isinstance(exp, (int, float)) else None
+
+
+def _venta_de(lic: dict) -> dict:
+    """Lo que la UI necesita de `venta` para cobrar: interruptor v3 y promo."""
+    venta = lic.get("venta")
+    if not isinstance(venta, dict):
+        return {}
+    return {k: venta[k] for k in ("planes_v3_activos", "promo") if k in venta}
+
+
+def _error_sin_plan(sesion: dict, lic: dict) -> ErrorProvision:
+    """403 "sin_plan" con lo necesario para pagar desde el login.
+
+    El checkout vive detrás del agente y el agente no se enciende sin plan, así
+    que la UI paga directo contra todoconta-apps (/api/desktop/subscribe y
+    /transfer-intent) con el Bearer del propio usuario. El usuario acaba de
+    autenticarse: devolverle SU token es lo mismo que el 200 de un login. Nunca
+    se loguea.
+    """
+    token = sesion["access_token"]
+    extra: dict = {
+        "sesion_pago": {
+            "access_token": token,
+            "expires_at": _expira_jwt(token),
+            "email": sesion.get("email"),
+        }
+    }
+    venta = _venta_de(lic)
+    if venta:
+        extra["venta"] = venta
+    return ErrorProvision(status_code=403, detail=MENSAJE_SIN_PLAN, motivo="sin_plan", extra=extra)
+
+
+def _validar_licencia(sesion: dict) -> None:
+    """403 "sin_plan" si la cuenta no tiene plan que dé acceso a la versión web."""
+    access_token = sesion["access_token"]
+    email = sesion.get("email")
     if email and email.lower() in ALLOWLIST_EMAILS:
         return
     if not EXIGIR_LICENCIA:
@@ -327,14 +392,14 @@ def _validar_licencia(access_token: str, email: Optional[str]) -> None:
         raise HTTPException(status_code=401, detail="La sesión no es válida. Vuelve a iniciar sesión.")
     if resp.status_code != 200:
         raise HTTPException(status_code=502, detail="No pudimos validar tu plan. Intenta más tarde.")
-    if not _plan_da_acceso(resp.json()):
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "Tu prueba de TodoConta terminó o tu plan no está activo. "
-                "Actívalo en todoconta.com/planes y vuelve a entrar."
-            ),
-        )
+    try:
+        lic = resp.json()
+    except ValueError:
+        raise HTTPException(status_code=502, detail="No pudimos validar tu plan. Intenta más tarde.")
+    if not isinstance(lic, dict):
+        raise HTTPException(status_code=502, detail="No pudimos validar tu plan. Intenta más tarde.")
+    if not _plan_da_acceso(lic):
+        raise _error_sin_plan(sesion, lic)
 
 
 # ---------------------------------------------------------------------------
@@ -612,8 +677,12 @@ app.add_middleware(
 async def _manejar_error_provision(request: Request, exc: ErrorProvision):
     # Mismo {"detail"} de siempre + `motivo`, para que la UI ofrezca la salida
     # correcta (p. ej. con capacidad llena: usar la app de escritorio).
+    # Con `sin_plan` va además la sesión para pagar desde el login (ver
+    # `_error_sin_plan`). `no-store`: que nada en medio guarde el token.
     return JSONResponse(
-        status_code=exc.status_code, content={"detail": exc.detail, "motivo": exc.motivo}
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "motivo": exc.motivo, **exc.extra},
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -663,7 +732,7 @@ def _aprovisionar(sesion: dict) -> dict:
     user_id = sesion["user_id"]
     if not user_id:
         raise HTTPException(status_code=401, detail="La sesión no es válida.")
-    _validar_licencia(sesion["access_token"], sesion.get("email"))
+    _validar_licencia(sesion)
     d = _asegurar_agente(user_id)
     _registrar_login(user_id, sesion.get("email"), d["slug"])
     return {

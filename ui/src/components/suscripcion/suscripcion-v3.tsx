@@ -35,13 +35,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
-  CopyRow,
+  DatosTransferencia,
   EstadoBadge,
   IaUpsellCard,
   InfoRow,
   MetodoTile,
   Note,
   PlanCard,
+  SelectorIntervalo,
 } from '@/components/suscripcion/piezas';
 import {
   GestionUsuariosAdicionales,
@@ -755,40 +756,6 @@ export function SuscripcionV3() {
 
 /* ─────────────────────────── Piezas ─────────────────────────── */
 
-function SelectorIntervalo({
-  valor,
-  onCambio,
-}: {
-  valor: IntervaloPlan;
-  onCambio: (i: IntervaloPlan) => void;
-}) {
-  const opciones: { valor: IntervaloPlan; etiqueta: string }[] = [
-    { valor: 'anual', etiqueta: 'Anual' },
-    { valor: 'mensual', etiqueta: 'Mensual' },
-  ];
-  return (
-    <div role="radiogroup" aria-label="Forma de cobro" className="inline-flex rounded-lg border bg-secondary/60 p-0.5">
-      {opciones.map((o) => (
-        <button
-          key={o.valor}
-          type="button"
-          role="radio"
-          aria-checked={valor === o.valor}
-          onClick={() => onCambio(o.valor)}
-          className={cn(
-            'rounded-md px-3.5 py-1.5 text-[13px] font-semibold transition-colors',
-            valor === o.valor
-              ? 'bg-card text-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          {o.etiqueta}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function TarjetaPlan({
   plan,
   intervalo,
@@ -876,65 +843,6 @@ function TarjetaPlan({
         </Button>
         {nota && <p className="text-xs leading-relaxed text-muted-foreground">{nota}</p>}
       </div>
-    </div>
-  );
-}
-
-function DatosTransferencia({
-  monto,
-  transfer,
-  cargando,
-  onCopiar,
-  onSolicitar,
-}: {
-  monto: number;
-  transfer: TransferIntentResponse | null;
-  cargando: boolean;
-  onCopiar: (texto: string, etiqueta: string) => void;
-  /** Pedir los datos de nuevo (cuando cambió el monto, por ejemplo con usuarios adicionales). */
-  onSolicitar?: () => void;
-}) {
-  return (
-    <div className="rounded-xl border bg-secondary/50 p-4">
-      <div className="mb-3 flex items-center gap-2 text-sm font-bold">
-        <Icon icon="ph:bank-light" className="size-4 text-primary" />
-        Transfiere {formatPesosEnteros(monto)} a esta cuenta
-      </div>
-      {cargando && !transfer ? (
-        <div className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground">
-          <Icon icon="ph:circle-notch-light" className="size-4 animate-spin" />
-          Obteniendo datos de la cuenta…
-        </div>
-      ) : transfer && transfer.banco.clabe ? (
-        <>
-          <div className="flex flex-col">
-            {transfer.banco.beneficiario && (
-              <CopyRow etiqueta="Beneficiario" valor={transfer.banco.beneficiario} onCopy={onCopiar} />
-            )}
-            {transfer.banco.banco && <CopyRow etiqueta="Banco" valor={transfer.banco.banco} onCopy={onCopiar} />}
-            <CopyRow etiqueta="CLABE" valor={transfer.banco.clabe} mono onCopy={onCopiar} />
-            {transfer.banco.referencia && (
-              <CopyRow etiqueta="Referencia" valor={transfer.banco.referencia} mono onCopy={onCopiar} />
-            )}
-          </div>
-          <p className="mt-3 flex items-start gap-1.5 text-xs text-muted-foreground">
-            <Icon icon="ph:info-light" className="mt-0.5 size-3.5 shrink-0" />
-            <span>
-              {transfer.message ?? 'La activación por transferencia puede tardar unas horas.'} Envíanos
-              tu comprobante para activar tu cuenta.
-            </span>
-          </p>
-        </>
-      ) : !transfer && onSolicitar ? (
-        <Button variant="outline" size="sm" onClick={onSolicitar}>
-          <Icon icon="ph:bank-light" className="size-4" />
-          Ver los datos para transferir
-        </Button>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          Los datos bancarios aún no están configurados. Escríbenos a soporte.
-        </p>
-      )}
     </div>
   );
 }

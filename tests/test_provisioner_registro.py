@@ -8,6 +8,8 @@ no los servicios externos.
 import base64
 import hashlib
 import importlib.util
+import json
+import logging
 import sys
 import types
 from pathlib import Path
@@ -85,6 +87,8 @@ class FakeHttp:
         self.llamadas = []  # (metodo, ruta, json, params)
         self.respuestas = {}  # ruta de GoTrue -> Resp (sobrescribe el default)
         self.plan = "trial"
+        self.licencia_extra = {}  # campos extra de /api/desktop/license (p. ej. venta)
+        self.licencia_status = 200
 
     def post(self, url, json=None, params=None, headers=None, timeout=None):
         ruta = url.replace(f"{GOTRUE}/auth/v1", "")
@@ -113,7 +117,12 @@ class FakeHttp:
     def get(self, url, headers=None, timeout=None):
         self.llamadas.append(("GET", url, None, None))
         if url == LICENCIA:
-            return Resp(200, {"plan": self.plan})
+            return Resp(self.licencia_status, {"plan": self.plan, **self.licencia_extra})
+        if url == f"{GOTRUE}/auth/v1/user":
+            # con-token: GoTrue resuelve el usuario del access_token.
+            token = (headers or {}).get("Authorization", "").removeprefix("Bearer ")
+            correo = token.removeprefix("tok-") or "x@x.mx"
+            return Resp(200, {"id": f"user-{correo}", "email": correo})
         if url.startswith("http://agente-") and "/health" in url:
             return Resp(200, {"status": "ok"})
         return Resp(404)
@@ -523,6 +532,151 @@ def test_sin_plan_sigue_en_403(client, http, dk):
     )
     assert r.status_code == 403
     assert dk.containers.creados == []
+
+
+# ---------------------------------------------------------------------------
+# Sin plan: el 403 trae la sesión para pagar desde el login de la web
+# ---------------------------------------------------------------------------
+
+
+def _jwt(exp):
+    """JWT de prueba (firma falsa): al provisioner solo le importa `exp`."""
+    def b64(d):
+        return base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
+
+    return f"{b64({'alg': 'HS256'})}.{b64({'sub': 'u', 'exp': exp})}.firma"
+
+
+# Cada camino de login que pasa por la licencia: (ruta, cuerpo, correo).
+_CAMINOS_LOGIN = [
+    ("/provision/login-password", {"email": "pia@despacho.mx", "password": "secreta123"}, "pia@despacho.mx"),
+    ("/provision/otp-verify", {"email": "pia@despacho.mx", "token": "123456"}, "pia@despacho.mx"),
+    ("/provision/otp-verify", {"email": "pia@despacho.mx", "token": "123456", "tipo": "signup"}, "pia@despacho.mx"),
+    ("/provision/con-token", {"access_token": "tok-pia@despacho.mx"}, "pia@despacho.mx"),
+    ("/provision/oauth/callback", {"code": "pia", "verifier": "v" * 43}, "pia@gmail.com"),
+]
+
+
+@pytest.mark.parametrize("ruta, cuerpo, correo", _CAMINOS_LOGIN)
+def test_sin_plan_devuelve_la_sesion_para_pagar(client, http, dk, ruta, cuerpo, correo):
+    http.plan = "free"
+    r = client.post(ruta, json=cuerpo, headers=_ip(90))
+    assert r.status_code == 403
+    datos = r.json()
+    assert datos["motivo"] == "sin_plan"
+    # Ya no manda a todoconta.com/planes (ahí solo hay "Empieza gratis").
+    assert "todoconta.com/planes" not in datos["detail"]
+    assert "Elige tu plan" in datos["detail"]
+    assert datos["sesion_pago"] == {
+        "access_token": f"tok-{correo}",
+        "expires_at": None,  # el token de prueba no es JWT
+        "email": correo,
+    }
+    assert r.headers["cache-control"] == "no-store"
+    assert dk.containers.creados == []
+
+
+def test_registro_sin_confirmacion_sin_plan_tambien_trae_la_sesion(client, http, dk):
+    http.plan = "free"
+    http.respuestas["/signup"] = Resp(
+        200,
+        {"access_token": "tok-rosa@despacho.mx", "user": {"id": "user-rosa", "email": "rosa@despacho.mx"}},
+    )
+    r = client.post(
+        "/provision/signup",
+        json={"email": "rosa@despacho.mx", "password": "secreta123"},
+        headers=_ip(91),
+    )
+    assert r.status_code == 403
+    assert r.json()["motivo"] == "sin_plan"
+    assert r.json()["sesion_pago"]["access_token"] == "tok-rosa@despacho.mx"
+    assert dk.containers.creados == []
+
+
+def test_sin_plan_informa_cuando_vence_el_token(client, http):
+    http.plan = "free"
+    token = _jwt(1_900_000_000)
+    http.respuestas["/token"] = Resp(
+        200, {"access_token": token, "user": {"id": "user-sol", "email": "sol@despacho.mx"}}
+    )
+    r = client.post(
+        "/provision/login-password",
+        json={"email": "sol@despacho.mx", "password": "secreta123"},
+        headers=_ip(92),
+    )
+    assert r.status_code == 403
+    assert r.json()["sesion_pago"]["access_token"] == token
+    assert r.json()["sesion_pago"]["expires_at"] == 1_900_000_000
+
+
+def test_sin_plan_pasa_la_venta_de_la_licencia(client, http):
+    http.plan = "free"
+    promo = {"codigo": "black_friday_2026", "porcentaje": 50, "intervalo": "anual", "hasta": "2026-12-02T06:00:00Z"}
+    http.licencia_extra = {
+        "venta": {
+            "planes_v3_activos": True,
+            "planes_v3_desde": "2026-11-27",
+            "precio_anterior_hasta": None,
+            "promo": promo,
+        }
+    }
+    r = client.post(
+        "/provision/otp-verify",
+        json={"email": "tere@despacho.mx", "token": "123456"},
+        headers=_ip(93),
+    )
+    assert r.status_code == 403
+    # Solo lo que la UI usa para cobrar.
+    assert r.json()["venta"] == {"planes_v3_activos": True, "promo": promo}
+
+
+def test_sin_plan_nunca_loguea_el_token(client, http, caplog):
+    http.plan = "free"
+    with caplog.at_level(logging.DEBUG):
+        r = client.post(
+            "/provision/otp-verify",
+            json={"email": "uma@despacho.mx", "token": "123456"},
+            headers=_ip(94),
+        )
+    assert r.status_code == 403
+    assert "tok-uma@despacho.mx" not in caplog.text
+
+
+def test_el_token_no_sale_en_el_repr_del_error(prov):
+    e = prov._error_sin_plan({"access_token": "tok-secreto", "email": "a@b.mx"}, {})
+    assert "tok-secreto" not in repr(e)
+    assert "tok-secreto" not in str(e)
+
+
+@pytest.mark.parametrize("status, esperado", [(401, 401), (500, 502)])
+def test_otros_fallos_de_licencia_no_devuelven_la_sesion(client, http, dk, status, esperado):
+    http.licencia_status = status
+    r = client.post(
+        "/provision/otp-verify",
+        json={"email": "vero@despacho.mx", "token": "123456"},
+        headers=_ip(95),
+    )
+    assert r.status_code == esperado
+    assert "sesion_pago" not in r.json()
+    assert "motivo" not in r.json()
+    assert dk.containers.creados == []
+
+
+def test_con_plan_no_cambia_el_login(client, http, dk):
+    http.plan = "premium"
+    r = client.post(
+        "/provision/otp-verify",
+        json={"email": "wen@despacho.mx", "token": "123456"},
+        headers=_ip(96),
+    )
+    assert r.status_code == 200
+    assert "sesion_pago" not in r.json()
+    assert len(dk.containers.creados) == 1
+
+
+@pytest.mark.parametrize("token", ["no-es-jwt", "a.b", "a.!!!.c", _jwt("mañana")])
+def test_expira_jwt_tolera_tokens_raros(prov, token):
+    assert prov._expira_jwt(token) is None
 
 
 # ---------------------------------------------------------------------------

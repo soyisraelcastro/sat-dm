@@ -6,6 +6,15 @@
 
 _Cambios mergeados a `main` aún no etiquetados; el release de la semana los promueve._
 
+### Bug fix
+
+- **Web: quien terminó su prueba ya puede pagar desde el login.** El provisioner respondía 403 y
+  mandaba a todoconta.com/planes, que regresa al registro: no había forma de pagar, porque
+  Suscripción vive detrás del agente y el agente no enciende sin plan. Ahora el 403 trae
+  `motivo: "sin_plan"` y la sesión del propio usuario, y el login muestra "Activa tu plan"
+  (Esencial, Pro o Completo, anual o mensual) con tarjeta (Stripe, en la misma pestaña) o
+  transferencia (solo anual). Al volver de Stripe se entra normal. La desktop no cambia.
+
 ## [2.6.1] - 2026-11-27
 
 ### Bug fix
@@ -500,7 +509,7 @@ _Cambios mergeados a `main` aún no etiquetados; el release de la semana los pro
   captcha), coteja los Totales del portal contra el archivo y —solo con
   `--enviar` y confirmación— firma la declaración y descarga el acuse PDF.
   Por seguridad el default solo valida; con discrepancias de totales nunca
-  envía. Limitante: solo contribuyentes sin estímulos fiscales (responde «No»
+  envía. Limitante: solo contribuyentes sin estímulos fiscales (responde "No"
   automáticamente). El comando `sat-dm diot` existente sigue funcionando y
   ahora también existe como `sat-dm diot generar`.
 
@@ -521,8 +530,8 @@ _Cambios mergeados a `main` aún no etiquetados; el release de la semana los pro
 ### Fix
 
 - **Las e.firmas emitidas por la autoridad certificadora vieja del SAT ya se
-  pueden dar de alta.** Los certificados firmados por «A.C. del Servicio de
-  Administración Tributaria» traen acentos en un campo del emisor que su propio
+  pueden dar de alta.** Los certificados firmados por "A.C. del Servicio de
+  Administración Tributaria" traen acentos en un campo del emisor que su propio
   formato no permite, y la app los rechazaba con un mensaje críptico ("Unable to
   load PEM file… MalformedFraming") que además apuntaba al archivo equivocado:
   parecía un problema de la clave privada cuando era del certificado. Ahora la
@@ -537,9 +546,9 @@ _Cambios mergeados a `main` aún no etiquetados; el release de la semana los pro
   vuelve a iniciar sesión una vez de forma automática (el rebote suele ser
   pasajero) y, si aún así persiste, te lo dice claro: reintenta en unos minutos —
   no hace falta borrar la empresa y volverla a dar de alta.
-- **Organizador: adiós a la carpeta «Otros» que mezclaba facturas de varias
+- **Organizador: adiós a la carpeta "Otros" que mezclaba facturas de varias
   empresas.** Al organizar por Emitidos/Recibidos, las facturas que no son de
-  la empresa activa ya no se mueven a «Otros»: se quedan en su lugar y el
+  la empresa activa ya no se mueven a "Otros": se quedan en su lugar y el
   resumen te dice cuántas son. Si ninguna factura de la carpeta pertenece a la
   empresa activa, no se organiza nada y la app te pide activar la empresa
   correcta. Además, volver a organizar la misma carpeta ya no reprocesa la
@@ -585,7 +594,7 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
 
 - **Ahora también puedes usar TodoConta desde el navegador (app.todoconta.com).**
   Los mismos trámites del SAT, ahora también en línea. Desde la app de escritorio
-  puedes activar **«Usar en la web»** para subir tus credenciales cifradas a tu
+  puedes activar **"Usar en la web"** para subir tus credenciales cifradas a tu
   espacio privado y operar desde cualquier equipo; tu **catálogo de empresas y tu
   configuración fiscal se sincronizan** entre la desktop y la versión en línea. Las
   credenciales solo viajan si tú lo eliges: por defecto tu e.firma nunca sale de tu
@@ -599,7 +608,7 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
   (créditos fiscales firmes, omisiones de obligaciones, buzón tributario, listado
   69-B, domicilio no localizado, …) con su descripción y periodos. El análisis es
   agnóstico al tipo de causa: cualquier motivo por el que salga negativa queda
-  reflejado. Para opiniones ya descargadas, botón **«Re-analizar opinión»** en el
+  reflejado. Para opiniones ya descargadas, botón **"Re-analizar opinión"** en el
   detalle (`POST /empresas/{rfc}/parsear-opinion`). Un fallo de lectura nunca
   rompe la descarga.
 
@@ -611,22 +620,22 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
   catálogo c_RegimenFiscal) y las **actividades económicas** con su porcentaje,
   ordenadas de mayor a menor peso y con la principal marcada. La constancia
   manda: cada descarga actualiza estos datos (siguen siendo editables a mano).
-  Para constancias ya descargadas, botón **«Rellenar desde la constancia»** en
+  Para constancias ya descargadas, botón **"Rellenar desde la constancia"** en
   la card de Configuración fiscal (`POST /empresas/{rfc}/parsear-csf`), sin
   volver a ir al SAT. Un fallo de parseo nunca rompe la descarga.
 
 - **Al descargar la Constancia o la Opinión 32-D con e.firma ya se ve que está
-  trabajando.** El botón muestra «Descargando…» con un indicador de avance y un
+  trabajando.** El botón muestra "Descargando…" con un indicador de avance y un
   aviso de que puede tardar un momento — antes solo se veía deshabilitado y no
   quedaba claro si seguía en curso o se había quedado atorado.
 
 ### Bug fix
 
-- **Descarga WS: el «Estado de la solicitud» ya no se queda «Verificando…»
+- **Descarga WS: el "Estado de la solicitud" ya no se queda "Verificando…"
   sobre una solicitud que el poller ya resolvió.** El flujo activo de la
   página ahora converge con el catálogo local: al montar y en cada tick
   consulta primero el catálogo (barato, sin tocar al SAT) y, si el poller en
-  background ya la descargó, cierra el flujo limpio (la fila «Descargada»
+  background ya la descargó, cierra el flujo limpio (la fila "Descargada"
   queda en Solicitudes recientes); si venció o fue rechazada, muestra el
   motivo. También evita re-descargar paquetes que el poller ya bajó.
 
@@ -634,12 +643,12 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
   como error 500 ni inundan Sentry** (TODOCONTA-DESKTOP-13, 81 eventos en 5
   días): los fallos de red contra el SAT (`requests.RequestException` hereda
   de IOError — el `except RuntimeError` nunca los atrapaba) ahora se traducen
-  a **503 «El SAT no respondió»**. Por convención del agente, 503 = «servicio
-  externo no disponible, reintenta»: la telemetría lo excluye de
+  a **503 "El SAT no respondió"**. Por convención del agente, 503 = "servicio
+  externo no disponible, reintenta": la telemetría lo excluye de
   `failed_request_status_codes` (verificado contra docs de sentry-sdk: el
   filtro solo aplica a HTTPException) y el renderer tampoco lo reporta. La UI
-  trata el 503 como transitorio: muestra «El SAT está tardando en responder;
-  seguimos verificando» y el polling continúa en lugar de morir en error.
+  trata el 503 como transitorio: muestra "El SAT está tardando en responder;
+  seguimos verificando" y el polling continúa en lugar de morir en error.
 
 - Bump 1.7.0 → 2.0.0 (3 archivos).
 
@@ -654,7 +663,7 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
   paquetes automáticamente** a la carpeta de la empresa y la registra en el
   historial, aunque el usuario haya cambiado de empresa, esté en otra pantalla
   o la app lleve rato abierta en otra cosa. También retoma solicitudes que
-  quedaron «Lista» sin bajarse (p. ej. si la app se cerró a media descarga).
+  quedaron "Lista" sin bajarse (p. ej. si la app se cerró a media descarga).
   La UI estrena un watcher global que notifica por empresa: toast/notificación
   nativa al completarse una descarga y notificación **en rojo** cuando una
   solicitud falla, es rechazada o vence — con el nombre de la empresa para
@@ -662,24 +671,24 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
 
 - **Comprobantes: control DIOT y deducibilidad por comprobante (Claude
   Design)**: el Procesador de CFDI ahora define qué operaciones pasan al
-  generador de la DIOT. Columna **«DIOT»** con interruptor por comprobante
+  generador de la DIOT. Columna **"DIOT"** con interruptor por comprobante
   elegible (recibidos de Ingreso/Egreso; por default todos pasan) — pagos,
-  nómina, traslados y emitidos marcan «No aplica» — y columna **«Deducible»**
+  nómina, traslados y emitidos marcan "No aplica" — y columna **"Deducible"**
   con clasificación manual persistida (Sin analizar / Deducible / No
   deducible; el análisis asistido por IA llega en un sprint posterior). El
   panel de filtros se reagrupa por bloques (Búsqueda · Clasificación ·
-  Periodo · Importe) e incorpora el filtro **«Estado DIOT»** (Pasa a DIOT /
-  Excluidos / No aplica); sobre la tabla vive un contador global («X de Y
-  operaciones pasan a la DIOT») y las filas excluidas se atenúan. **El
+  Periodo · Importe) e incorpora el filtro **"Estado DIOT"** (Pasa a DIOT /
+  Excluidos / No aplica); sobre la tabla vive un contador global ("X de Y
+  operaciones pasan a la DIOT") y las filas excluidas se atenúan. **El
   prellenado de la DIOT respeta las exclusiones** (el resumen y el toast
   reportan cuántos comprobantes se excluyeron manualmente) y el export
   XLSX/CSV agrega las columnas Deducible y DIOT al final. Migración 009 del
   buffer (`incluir_diot`, `deducible`) + `PATCH /procesador/cfdi/{uuid}`.
   **La obligación DIOT se deriva del régimen fiscal configurado de la
   empresa** (mapeo investigado contra RMF 2025/2026 y RFA 2025 — ver
-  docs/producto/diot-2025.md «¿Quién presenta la DIOT?»): RESICO (regla 3.13.19),
+  docs/producto/diot-2025.md "¿Quién presenta la DIOT?"): RESICO (regla 3.13.19),
   sueldos, RIF y demás relevados no ven columna, filtro ni contador DIOT, y
-  la pantalla DIOT lo avisa. Toggle **«Presenta DIOT»** en la configuración
+  la pantalla DIOT lo avisa. Toggle **"Presenta DIOT"** en la configuración
   de la empresa (`presenta_diot`) para los casos condicionales: PF que
   rebasa $4 MDP (regla 2.8.1.17), actividades exentas, coordinado que la
   presenta global, plataformas con retención definitiva (art. 18-M LIVA).
@@ -689,7 +698,7 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
   tenga en mente — **con o sin empresa vinculada**. Vista **lista** agrupada
   por fecha (Vencidas/Hoy/Esta semana/Más adelante/Sin fecha) o por empresa,
   y vista **tablero** (Por hacer / En curso / Hechas); búsqueda, filtro por
-  empresa, alta rápida con Enter, modal «Nueva tarea» y drawer de edición
+  empresa, alta rápida con Enter, modal "Nueva tarea" y drawer de edición
   con eliminar (confirmación inline). **Sugerencias de TodoConta** derivadas
   del catálogo: renovar e.firma por vencer (≤ 30 días) y generar la DIOT del
   mes (vence el 17) — aceptar las convierte en tarea y descartar persiste
@@ -697,7 +706,7 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
   (`~/.sat-descarga/tareas.json`, endpoints `/tareas*`), no en el navegador;
   el modelo ya reserva `gcal_event_id` para la **sincronización
   unidireccional con Google Calendar** planeada en
-  [docs/producto/tareas-gcal-sync.md](docs/producto/tareas-gcal-sync.md). «Tareas» entra al
+  [docs/producto/tareas-gcal-sync.md](docs/producto/tareas-gcal-sync.md). "Tareas" entra al
   sidebar en 2.ª posición: **los atajos ⌘2..⌘9 se recorren un número**
   (decisión de producto; la card de /ayuda se actualiza sola) y desde la
   10.ª página (DIOT) ya no hay dígito — se llega por ⌘K.
@@ -711,9 +720,9 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
   **próximos vencimientos de e.firma** (liga al detalle de la empresa), **top
   de empresas con más movimiento** del mes y **descargas recientes** con liga
   al historial. Cada panel trae estado vacío propio para instalaciones nuevas.
-  El bloque **«Tareas de hoy»** muestra las 5 tareas más urgentes con
+  El bloque **"Tareas de hoy"** muestra las 5 tareas más urgentes con
   contadores (vencidas / para hoy / esta semana) y sugerencias, sincronizado
-  en vivo con la sección Tareas; el KPI «Tareas abiertas» avisa cuántas
+  en vivo con la sección Tareas; el KPI "Tareas abiertas" avisa cuántas
   están vencidas.
 
 - **Renovación de e.firma y generación de CSD desde la app (Certifica)**: nuevo
@@ -724,7 +733,7 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
   de 4 pasos con progreso real por fases: **Renovar e.firma** (confirmación
   explícita del trámite irreversible; sustituye el `.cer`/`.key` del catálogo
   con respaldo de la anterior y recarga la sesión; si venció, dirige al trámite
-  presencial + actualizar archivos) y **Generar CSD** («bajar después»
+  presencial + actualizar archivos) y **Generar CSD** ("bajar después"
   first-class: el envío devuelve el número de operación al instante y el
   certificado se descarga cuando el SAT lo emite; la contraseña del sello se
   guarda en el keychain y en un `.txt` junto a la `.key` para el timbrado
@@ -734,7 +743,7 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
   ya se envió; incluye un fallback que verifica —por emparejamiento con la
   `.key`— si el SAT ya había procesado el trámite pese al error). FIEL-only
   (CertiSAT no acepta CIEC). **Nota:** la _Renovar e.firma_ se publica
-  **deshabilitada** («Disponible próximamente») hasta estabilizar la ejecución
+  **deshabilitada** ("Disponible próximamente") hasta estabilizar la ejecución
   del agente empacado en Windows; se reactiva con un flag (`features.ts`).
 
 - **Empresas: rediseño de la lista (Claude Design, boceto Desktop v2)**: vistas
@@ -842,19 +851,19 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
 ### Bug fix
 
 - **Descarga WS: las solicitudes ya no se mezclan entre empresas y ninguna se
-  queda «Procesando» para siempre.** El «Estado de la solicitud» se guardaba en
+  queda "Procesando" para siempre.** El "Estado de la solicitud" se guardaba en
   una llave global de localStorage, así que al cambiar de empresa la página
   retomaba el polling de una solicitud de OTRA empresa (y `/verificar` iba
-  firmado con la e.firma equivocada) — la misma solicitud aparecía «Verificando
-  estado…» en todas las empresas. Ahora el flujo activo va aislado por RFC (la
+  firmado con la e.firma equivocada) — la misma solicitud aparecía "Verificando
+  estado…" en todas las empresas. Ahora el flujo activo va aislado por RFC (la
   llave legacy se limpia sola al actualizar). Además: (1) los estados de falla
   del SAT (4=error, 5=rechazada, 6=vencida) ahora SÍ se persisten en el
   catálogo — antes `/verificar` los convertía en HTTP 400 y la solicitud jamás
-  salía de «Procesando»; (2) toda solicitud pendiente con más de **72 h** (el
-  SLA del SAT) se marca **«Vencida»** automáticamente, con su badge rojo y el
+  salía de "Procesando"; (2) toda solicitud pendiente con más de **72 h** (el
+  SLA del SAT) se marca **"Vencida"** automáticamente, con su badge rojo y el
   aviso de volver a solicitar el periodo.
 
-- **Descarga CIEC: el login ya no truena con «Execution context was destroyed»
+- **Descarga CIEC: el login ya no truena con "Execution context was destroyed"
   cuando el SAT tarda en responder el captcha** (TODOCONTA-DESKTOP-T): si el
   aterrizaje post-submit no llegaba en 25 s, se leía el mensaje de error del
   DOM justo mientras la navegación seguía en vuelo — el contexto se destruía y
@@ -1034,9 +1043,9 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
 
 - **Copy de promo enfocado**: el `PromoBanner` pasa a una sola fila horizontal
   (% en cuadro azul con icono blanco + botón de cerrar por sesión) sin recortar
-  los días restantes; el copy del banner y de la página enfatiza «aprovecha el
-  50 %», «te quedan N días para aprovecharlo» y «se te respeta para siempre
-  mientras no canceles».
+  los días restantes; el copy del banner y de la página enfatiza "aprovecha el
+  50 %", "te quedan N días para aprovecharlo" y "se te respeta para siempre
+  mientras no canceles".
 
 ### Tooling
 
@@ -1198,7 +1207,7 @@ tus datos intactos (`~/.sat-descarga/` no se toca); la versión web es adicional
 
 ### Copy
 
-- **Descripción de la app unificada en todas las distribuciones.** El tooltip del acceso directo en Windows mostraba un texto interno/técnico (`TodoConta Desktop — app de escritorio (Electron) sobre el agente SAT (Python)`). Ahora dice **«TodoConta Desktop — Administración de CFDIs y herramientas fiscales»** (`description` en `desktop/package.json`, mapeado al `FileDescription` del `.exe`). El `Comment` del desktop entry de Linux (`electron-builder.yml`) se alinea con el mismo copy (sin el prefijo del nombre, que el campo `Name` ya provee). Toma efecto en el próximo build del instalador.
+- **Descripción de la app unificada en todas las distribuciones.** El tooltip del acceso directo en Windows mostraba un texto interno/técnico (`TodoConta Desktop — app de escritorio (Electron) sobre el agente SAT (Python)`). Ahora dice **"TodoConta Desktop — Administración de CFDIs y herramientas fiscales"** (`description` en `desktop/package.json`, mapeado al `FileDescription` del `.exe`). El `Comment` del desktop entry de Linux (`electron-builder.yml`) se alinea con el mismo copy (sin el prefijo del nombre, que el campo `Name` ya provee). Toma efecto en el próximo build del instalador.
 
 ### Rendimiento
 
