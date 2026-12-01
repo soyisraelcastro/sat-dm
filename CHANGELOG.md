@@ -14,6 +14,15 @@ _Cambios mergeados a `main` aún no etiquetados; el release de la semana los pro
   `motivo: "sin_plan"` y la sesión del propio usuario, y el login muestra "Activa tu plan"
   (Esencial, Pro o Completo, anual o mensual) con tarjeta (Stripe, en la misma pestaña) o
   transferencia (solo anual). Al volver de Stripe se entra normal. La desktop no cambia.
+- **Web: quien ya pagó no se queda afuera por el tope de espacios.** Con `MAX_AGENTES` lleno, una
+  cuenta que acababa de pagar y nunca había abierto su espacio web veía "Estamos preparando más
+  espacio" (le pasó a un cliente del Black Friday). El tope ahora solo frena a cuentas de prueba;
+  premium y fundador siempre entran.
+- **Web: los espacios de cuentas sin plan ya no ocupan lugar.** Nada detenía los contenedores, así
+  que cada cuenta que entró alguna vez ocupaba lugar para siempre y el tope se llenó con pruebas
+  vencidas. El provisioner revisa cada 6 h (`REVISAR_AGENTES_CADA_MIN`) y detiene, sin borrar, los
+  espacios cuya cuenta ya no tiene plan o cerró sesión; al volver con plan, el login los arranca con
+  sus datos. `actualizar-agentes.sh` recrea los detenidos sin arrancarlos.
 
 ## [2.6.1] - 2026-11-27
 
