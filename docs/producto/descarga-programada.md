@@ -1,6 +1,11 @@
 # Descarga programada de CFDI y cuadro de control (diseño)
 
-> **Estado**: diseño, sin código. Decisiones de Israel del 2026-10-12: índice en **Supabase**,
+> **Estado (2026-12-01)**: en producción en escritorio y web. Fases 1, 2, 4, 5, 6 y 7 hechas;
+> pendientes la fase 3 (Supabase, con el candado `piloto_ejecuciones` entre web y escritorio), los
+> avisos por correo del cierre mensual y el correo de resumen (el aviso dentro de la app ya
+> funciona), y confirmar contra el SAT real lo listado en "Fase 4" y "Abierto".
+>
+> Decisiones de Israel del 2026-10-12: índice en **Supabase**,
 > automático solo en planes con la capacidad `piloto` y el usuario elige **desde qué fecha** se
 > llena el historial.
 >
@@ -187,7 +192,7 @@ En la desktop, `procesador.db` sigue existiendo como caché local (y como único
 2. **Calendario local.** ✅ `descarga_dias` en `procesador.db`, alimentado por descargas manuales
    y por el poller; pantalla del cuadro de control. Visible en todos los planes. Ver "Fase 2: lo
    que se implementó" abajo.
-3. **Supabase.** Tablas `sat_cfdis`, `sat_descarga_dias` y el bucket; subida desde el agente con
+3. **Supabase.** ⏳ Pendiente. Tablas `sat_cfdis`, `sat_descarga_dias` y el bucket; subida desde el agente con
    plan de pago; la desktop baja lo que no tenga.
 4. **Planificador** (`sat_descarga/api/piloto.py`, F7): ✅ pasada diaria con rezago, cierre
    mensual con metadata, cancelaciones y candado `piloto_ejecuciones` (local; el de Supabase,
