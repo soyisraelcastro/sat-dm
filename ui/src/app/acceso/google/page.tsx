@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useServer } from '@/providers/server-provider';
+import { ActivarPlan } from '@/components/auth/activar-plan';
 import { BrandMark } from '@/components/layout/brand-mark';
 import { Icon } from '@/components/ui/icon';
 import { adoptarSesion } from '@/lib/adoptar-sesion';
 import { mensajeDeError } from '@/lib/errores';
 import { esWeb } from '@/lib/modo';
+import type { PagoLogin } from '@/lib/pago-web';
 import {
   ProvisionerError,
   iniciarGoogleWeb,
@@ -26,13 +28,16 @@ import {
 // un efecto: con `output: 'export'` no hay servidor que la procese.
 // ---------------------------------------------------------------------------
 
-const URL_PLANES = 'https://todoconta.com/planes';
+// Sin sesión para pagar (provisioner viejo): soporte activa el plan a mano.
+const URL_SOPORTE_PLAN = 'mailto:soporte@todoconta.com?subject=Activar%20mi%20plan';
 const URL_DESCARGAR = 'https://todoconta.com/descargar';
 
 interface ErrorAcceso {
   mensaje: string;
   sinPlan?: boolean;
   sinEspacio?: boolean;
+  /** 403 "sin_plan" con la sesión para pagar: se muestra "Activa tu plan". */
+  pago?: PagoLogin;
 }
 
 /** Lee `code` y los errores de la query y, por si acaso, del fragmento. */
@@ -63,6 +68,7 @@ function errorDeCanje(e: unknown): ErrorAcceso {
       mensaje: e.detail,
       sinPlan: e.status === 403,
       sinEspacio: e.motivo === 'capacidad',
+      pago: e.pago ?? undefined,
     };
   }
   return { mensaje: mensajeDeError(e) };
@@ -136,7 +142,16 @@ export default function AccesoGooglePage() {
           <BrandMark size={46} wordmarkSize={24} priority iconClassName="rounded-xl shadow-sm" />
         </div>
 
-        {estado !== 'error' ? (
+        {estado === 'error' && error?.pago ? (
+          // Prueba terminada: se paga aquí mismo (mismo panel que el login).
+          <div className="text-left">
+            <ActivarPlan
+              pago={error.pago}
+              conMarca={false}
+              onVolver={() => window.location.replace('/')}
+            />
+          </div>
+        ) : estado !== 'error' ? (
           <div className="animate-in fade-in slide-in-from-bottom-1 py-10 duration-200">
             <span className="mx-auto mb-5 flex size-16 items-center justify-center rounded-full bg-primary/10 text-primary">
               {estado === 'listo' ? (
@@ -166,21 +181,19 @@ export default function AccesoGooglePage() {
               <p>{error?.mensaje}</p>
               {error?.sinPlan && (
                 <a
-                  href={URL_PLANES}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-1.5 inline-flex items-center gap-1 font-semibold underline underline-offset-2"
+                  href={URL_SOPORTE_PLAN}
+                  className="mt-1.5 flex w-fit items-center gap-1 font-semibold underline underline-offset-2"
                 >
-                  Ver planes y activar
+                  Escríbenos para activarlo
                   <Icon icon="ph:arrow-up-right-light" className="size-3.5" />
                 </a>
               )}
-              {error?.sinEspacio && (
+              {(error?.sinEspacio || error?.sinPlan) && (
                 <a
                   href={URL_DESCARGAR}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-1.5 inline-flex items-center gap-1 font-semibold underline underline-offset-2"
+                  className="mt-1.5 flex w-fit items-center gap-1 font-semibold underline underline-offset-2"
                 >
                   Mientras, usa la app de escritorio
                   <Icon icon="ph:arrow-up-right-light" className="size-3.5" />

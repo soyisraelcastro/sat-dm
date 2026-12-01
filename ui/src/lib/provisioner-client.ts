@@ -8,6 +8,8 @@
 // va directo al agente local.
 // ---------------------------------------------------------------------------
 
+import { pagoDeRespuesta, type PagoLogin } from '@/lib/pago-web';
+
 const PROVISIONER_URL = (process.env.NEXT_PUBLIC_PROVISIONER_URL ?? '').replace(/\/+$/, '');
 
 /** Sesión de Supabase que el provisioner autenticó y el agente debe adoptar. */
@@ -35,8 +37,13 @@ export class ProvisionerError extends Error {
   constructor(
     public readonly status: number,
     public readonly detail: string,
-    /** Motivo legible por la UI; "capacidad" = no caben espacios nuevos por ahora. */
+    /**
+     * Motivo legible por la UI: "capacidad" = no caben espacios nuevos por
+     * ahora; "sin_plan" = la prueba terminó o no hay plan (403).
+     */
     public readonly motivo?: string,
+    /** Con "sin_plan": la sesión del usuario para pagar desde el login (lib/pago-web.ts). */
+    public readonly pago?: PagoLogin | null,
   ) {
     super(detail);
     this.name = 'ProvisionerError';
@@ -62,14 +69,16 @@ async function post<T>(path: string, body: Record<string, unknown>): Promise<T> 
   if (!res.ok) {
     let detail = 'Ocurrió un error. Intenta de nuevo.';
     let motivo: string | undefined;
+    let pago: PagoLogin | null = null;
     try {
       const data = await res.json();
       if (typeof data.detail === 'string') detail = data.detail;
       if (typeof data.motivo === 'string') motivo = data.motivo;
+      if (motivo === 'sin_plan') pago = pagoDeRespuesta(data);
     } catch {
       // sin cuerpo JSON: se queda el mensaje genérico
     }
-    throw new ProvisionerError(res.status, detail, motivo);
+    throw new ProvisionerError(res.status, detail, motivo, pago);
   }
   return res.json() as Promise<T>;
 }

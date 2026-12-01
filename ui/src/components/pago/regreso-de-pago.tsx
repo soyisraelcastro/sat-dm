@@ -1,9 +1,12 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 
 import { BrandMark } from '@/components/layout/brand-mark';
 import { Icon } from '@/components/ui/icon';
+import { esWeb } from '@/lib/modo';
+import { olvidarPagoDesdeLogin, pagoVinoDelLogin } from '@/lib/pago-web';
 
 // ---------------------------------------------------------------------------
 // Vuelta de Stripe Checkout (/pago/listo y /pago/cancelado).
@@ -14,6 +17,10 @@ import { Icon } from '@/components/ui/icon';
 // activa el webhook de Stripe, y la pantalla de Suscripción fuerza un refresh
 // de la licencia al entrar. Vive fuera del shell (ver app-shell.tsx) porque
 // quien pagó desde la desktop no tiene sesión en este navegador.
+//
+// Si el pago salió del login web ("Activa tu plan", prueba terminada), la
+// vuelta llega a la misma pestaña sin sesión: en vez de la desktop se invita a
+// entrar de nuevo (con el plan ya activo, el login abre su espacio).
 // ---------------------------------------------------------------------------
 
 // Deep link que solo trae la app al frente: el renderer ignora cualquier
@@ -26,6 +33,13 @@ interface Props {
 
 export function RegresoDePago({ estado }: Props) {
   const listo = estado === 'listo';
+  // sessionStorage solo existe en el navegador: se lee después de montar.
+  const [desdeLogin, setDesdeLogin] = useState(false);
+  useEffect(() => {
+    setDesdeLogin(esWeb() && pagoVinoDelLogin());
+  }, []);
+
+  if (desdeLogin) return <RegresoAlLogin listo={listo} />;
 
   return (
     <div className="flex min-h-full justify-center bg-background px-6 pb-10 pt-14">
@@ -74,6 +88,49 @@ export function RegresoDePago({ estado }: Props) {
             Ir a TodoConta en la web
           </Link>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Vuelta de un pago que empezó en el login web (sin sesión todavía). */
+function RegresoAlLogin({ listo }: { listo: boolean }) {
+  return (
+    <div className="flex min-h-full justify-center bg-background px-6 pb-10 pt-14">
+      <div className="w-full max-w-96 text-center">
+        <div className="mb-6 flex justify-center">
+          <BrandMark size={46} wordmarkSize={24} priority iconClassName="rounded-xl shadow-sm" />
+        </div>
+
+        <div className="animate-in fade-in slide-in-from-bottom-1 py-6 duration-200">
+          <span
+            className={
+              listo
+                ? 'mx-auto mb-5 flex size-16 items-center justify-center rounded-full bg-primary/10 text-primary'
+                : 'mx-auto mb-5 flex size-16 items-center justify-center rounded-full bg-muted text-muted-foreground'
+            }
+          >
+            <Icon icon={listo ? 'ph:check-light' : 'ph:x-light'} className="size-8" />
+          </span>
+          <h1 className="text-xl font-semibold text-foreground">
+            {listo ? 'Pago recibido' : 'No se hizo ningún cobro'}
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {listo
+              ? 'Tu plan se activa en cuanto Stripe nos confirma el cobro, normalmente en unos segundos. Entra con tu cuenta para empezar.'
+              : 'Cancelaste el pago. Cuando quieras, entra con tu cuenta y elige tu plan.'}
+          </p>
+        </div>
+
+        {/* Recarga completa en la raíz: sin conexión, el shell muestra el login. */}
+        <a
+          href="/"
+          onClick={olvidarPagoDesdeLogin}
+          className="flex h-11.5 w-full items-center justify-center gap-2 rounded-lg bg-primary text-[15px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+        >
+          {listo ? 'Entrar a TodoConta' : 'Volver a elegir plan'}
+          <Icon icon="ph:arrow-right-light" className="size-4" />
+        </a>
       </div>
     </div>
   );

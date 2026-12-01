@@ -13,6 +13,7 @@ import Link from 'next/link';
 
 import { useServer } from '@/providers/server-provider';
 import { useAuth } from '@/providers/auth-provider';
+import { ActivarPlan } from '@/components/auth/activar-plan';
 import { BrandMark } from '@/components/layout/brand-mark';
 import { Icon } from '@/components/ui/icon';
 import { ApiError } from '@/lib/api-client';
@@ -29,6 +30,7 @@ import {
   type ProvisionResult,
 } from '@/lib/provisioner-client';
 import { mensajeDeError } from '@/lib/errores';
+import type { PagoLogin } from '@/lib/pago-web';
 import { cn } from '@/lib/utils';
 
 // ---------------------------------------------------------------------------
@@ -52,8 +54,8 @@ interface OtpContexto {
 
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
 
-/** Pricing público: el único lugar donde se puede activar un plan sin entrar. */
-const URL_PLANES = 'https://todoconta.com/planes';
+/** Sin sesión para pagar (provisioner viejo): soporte activa el plan a mano. */
+const URL_SOPORTE_PLAN = 'mailto:soporte@todoconta.com?subject=Activar%20mi%20plan';
 
 /** Descarga de la app de escritorio (la página resuelve el sistema operativo). */
 const URL_DESCARGAR = 'https://todoconta.com/descargar';
@@ -63,6 +65,11 @@ interface ErrorAuth {
   mensaje: string;
   /** El provisioner rechazó por plan (403): sin CTA el usuario queda encerrado. */
   sinPlan?: boolean;
+  /**
+   * Con el 403 "sin_plan" llega la sesión para pagar: en la web el login cambia
+   * al panel "Activa tu plan" (components/auth/activar-plan.tsx).
+   */
+  pago?: PagoLogin;
   /** No caben espacios nuevos en la web por ahora (503 con motivo "capacidad"). */
   sinEspacio?: boolean;
 }
@@ -71,13 +78,14 @@ function errorAuth(e: unknown): ErrorAuth {
   // ApiError.message viene como "[401] detalle"; mostramos solo el detalle.
   if (e instanceof ApiError) return { mensaje: e.detail };
   if (e instanceof ProvisionerError) {
-    // El checkout vive detrás del agente y el agente no enciende sin plan, así
-    // que el 403 tiene que ofrecer a dónde ir o no hay forma de salir del loop.
-    // Con la capacidad llena, la salida es la app de escritorio.
+    // El checkout de /suscripcion vive detrás del agente y el agente no
+    // enciende sin plan: el 403 trae la sesión para pagar aquí mismo (solo
+    // web). Con la capacidad llena, la salida es la app de escritorio.
     return {
       mensaje: e.detail,
       sinPlan: e.status === 403,
       sinEspacio: e.motivo === 'capacidad',
+      pago: esWeb() && e.pago ? e.pago : undefined,
     };
   }
   return { mensaje: mensajeDeError(e) };
@@ -141,6 +149,19 @@ export default function LoginPage() {
   const [showPwd, setShowPwd] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ErrorAuth | null>(null);
+  // Web, prueba terminada: panel "Activa tu plan" en lugar del formulario.
+  const [activar, setActivar] = useState<PagoLogin | null>(null);
+
+  // Muestra el error del login o, si es "sin plan" con sesión para pagar, el panel.
+  const mostrarError = useCallback((e: unknown) => {
+    const ea = errorAuth(e);
+    if (ea.pago) {
+      setError(null);
+      setActivar(ea.pago);
+    } else {
+      setError(ea);
+    }
+  }, []);
 
   // OAuth Google (solo desktop): el flujo va por el navegador del SO y vuelve
   // por el deep link `todoconta://auth-callback`. `googleEsperando` cubre el
@@ -340,12 +361,13 @@ export default function LoginPage() {
           setPaso('otp');
         }
       } catch (err) {
-        setError(errorAuth(err));
+        mostrarError(err);
       } finally {
         setLoading(false);
       }
     },
     [
+      mostrarError,
       apiClient,
       email,
       password,
@@ -379,6 +401,15 @@ export default function LoginPage() {
               .
             </p>
           </div>
+        ) : activar ? (
+          <ActivarPlan
+            pago={activar}
+            onVolver={() => {
+              setActivar(null);
+              setPaso('form');
+              setVista('login');
+            }}
+          />
         ) : paso === 'done' ? (
           <DoneStep esLogin={esLogin} />
         ) : paso === 'otp' ? (
@@ -401,6 +432,7 @@ export default function LoginPage() {
               setError(null);
             }}
             onExito={() => setPaso('done')}
+            onSinPlan={setActivar}
           />
         ) : (
           <div className="animate-in fade-in slide-in-from-bottom-1 duration-200">
@@ -638,6 +670,7 @@ function OtpStep({
   reenviar: reenviarCodigo,
   onVolver,
   onExito,
+  onSinPlan,
 }: {
   email: string;
   esLogin: boolean;
@@ -647,6 +680,8 @@ function OtpStep({
   reenviar: () => Promise<void>;
   onVolver: () => void;
   onExito: () => void;
+  /** Web, prueba terminada: el padre cambia al panel "Activa tu plan". */
+  onSinPlan: (pago: PagoLogin) => void;
 }) {
   const [vals, setVals] = useState<string[]>(Array(OTP_LEN).fill(''));
   const [secs, setSecs] = useState(RESEND_SECS);
@@ -695,7 +730,9 @@ function OtpStep({
       await verificarCodigo(vals.join(''));
       onExito();
     } catch (e) {
-      setError(errorAuth(e));
+      const ea = errorAuth(e);
+      if (ea.pago) onSinPlan(ea.pago);
+      else setError(ea);
     } finally {
       setLoading(false);
     }
@@ -909,23 +946,23 @@ function ErrorInline({ error }: { error: ErrorAuth }) {
       className="mb-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-[13px] leading-snug text-destructive"
     >
       <p>{error.mensaje}</p>
+      {/* Sin plan y sin sesión para pagar (no debería pasar con el provisioner
+          al día): soporte lo activa, y mientras, la app de escritorio. */}
       {error.sinPlan && (
         <a
-          href={URL_PLANES}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-1.5 inline-flex items-center gap-1 font-semibold underline underline-offset-2"
+          href={URL_SOPORTE_PLAN}
+          className="mt-1.5 flex w-fit items-center gap-1 font-semibold underline underline-offset-2"
         >
-          Ver planes y activar
+          Escríbenos para activarlo
           <Icon icon="ph:arrow-up-right-light" className="size-3.5" />
         </a>
       )}
-      {error.sinEspacio && (
+      {(error.sinEspacio || error.sinPlan) && (
         <a
           href={URL_DESCARGAR}
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-1.5 inline-flex items-center gap-1 font-semibold underline underline-offset-2"
+          className="mt-1.5 flex w-fit items-center gap-1 font-semibold underline underline-offset-2"
         >
           Mientras, usa la app de escritorio
           <Icon icon="ph:arrow-up-right-light" className="size-3.5" />

@@ -97,6 +97,14 @@ verifier, que el navegador guarda en sessionStorage; al volver,
 el mismo camino que un login (licencia + guarda de capacidad). Si el correo ya
 tenía cuenta, Supabase vincula Google al mismo usuario: mismo contenedor.
 
+**Sin plan (prueba terminada):** cualquier login (contraseña, código, registro,
+`con-token`, Google) responde 403 `{"detail", "motivo": "sin_plan",
+"sesion_pago": {"access_token", "expires_at", "email"}, "venta"}` y no enciende
+el contenedor. Con esa sesión el login de la web paga ahí mismo contra
+`/api/desktop/subscribe` y `/api/desktop/transfer-intent` (vía el rewrite
+`/api/*` de `ui/vercel.json`); al volver de Stripe la persona entra normal. El
+token es el del propio usuario y nunca se loguea (`Cache-Control: no-store`).
+
 **Pendiente en Supabase Auth (no cambia nada de código):**
 - Agregar **`https://app.todoconta.com/acceso/google`** en Authentication →
   URL Configuration → **Redirect URLs**. Sin eso, Supabase regresa al Site URL
