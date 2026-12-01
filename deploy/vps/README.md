@@ -77,7 +77,8 @@ espacio, igual que un login.
 
 | Env | Default | Qué hace |
 |---|---|---|
-| `MAX_AGENTES` | `40` | Tope de agentes **corriendo** para abrir espacios NUEVOS (`0` = sin tope). Quien ya tiene contenedor, aunque esté detenido, siempre entra. Con el tope lleno responde 503 `{"detail", "motivo": "capacidad"}` y la UI ofrece la app de escritorio. |
+| `MAX_AGENTES` | `40` | Tope de agentes **corriendo** para abrir espacios NUEVOS (`0` = sin tope). Quien ya tiene contenedor, aunque esté detenido, siempre entra, y quien paga (premium o fundador) también. Solo frena cuentas de prueba: con el tope lleno responde 503 `{"detail", "motivo": "capacidad"}` y la UI ofrece la app de escritorio. |
+| `REVISAR_AGENTES_CADA_MIN` | `360` | Cada cuánto se detienen los espacios de cuentas sin plan (prueba vencida o sin sesión), para que no ocupen lugar en el tope (`0` = nunca). La primera revisión corre 5 min después de arrancar el provisioner. Le pregunta a cada agente su `/auth/license?refresh=true`; si no contesta o no pudo confirmar con todoconta-apps, no lo toca. Respeta `agente-piloto` y los arrancados hace menos de 30 min. Detener no borra: el siguiente login con plan lo arranca con sus datos. Queda en los logs (`revisión de espacios: N detenidos`). |
 | `ALERTA_WEBHOOK_URL` | vacío | Webhook (Slack, Discord o similar) que recibe `{"text", "content"}` cuando se llena el tope. Máximo un aviso cada 10 min. Además queda un `WARNING` en los logs. |
 | `DOMINIOS_DESECHABLES` | lista corta en `main.py` | Dominios de correo temporal que no pueden registrarse (separados por coma; reemplaza la lista). También bloquea sus subdominios. El login no se ve afectado. |
 | `RATE_MAX_CORREO` | `8` | Intentos por correo cada 10 min (envío, reenvío y verificación), además de los 8 por IP cada 5 min. |

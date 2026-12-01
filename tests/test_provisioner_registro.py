@@ -48,6 +48,8 @@ def prov(tmp_path_factory):
         "SAT_DM_MASTER_KEY": base64.b64encode(b"k" * 32).decode(),
         "REGISTRO_PATH": str(tmp_path_factory.mktemp("registro") / "registry.json"),
         "MAX_AGENTES": "2",
+        # Sin el hilo de limpieza en las pruebas: se llama a mano.
+        "REVISAR_AGENTES_CADA_MIN": "0",
         "EXIGIR_LICENCIA": "1",
         "LICENCIA_URL": LICENCIA,
         "TODOCONTA_SUPABASE_URL": GOTRUE,
@@ -87,6 +89,8 @@ class FakeHttp:
         self.llamadas = []  # (metodo, ruta, json, params)
         self.respuestas = {}  # ruta de GoTrue -> Resp (sobrescribe el default)
         self.plan = "trial"
+        # nombre de contenedor -> licencia que contesta su /auth/license
+        self.licencias_agente = {}
         self.licencia_extra = {}  # campos extra de /api/desktop/license (p. ej. venta)
         self.licencia_status = 200
 
@@ -123,6 +127,11 @@ class FakeHttp:
             token = (headers or {}).get("Authorization", "").removeprefix("Bearer ")
             correo = token.removeprefix("tok-") or "x@x.mx"
             return Resp(200, {"id": f"user-{correo}", "email": correo})
+        if url.startswith("http://agente-") and "/auth/license?refresh=true" in url:
+            nombre = url.split("//", 1)[1].split(":", 1)[0]
+            if nombre not in self.licencias_agente:
+                raise requests.ConnectionError("no contesta")
+            return Resp(200, self.licencias_agente[nombre])
         if url.startswith("http://agente-") and "/health" in url:
             return Resp(200, {"status": "ok"})
         return Resp(404)
@@ -132,15 +141,27 @@ class FakeHttp:
 
 
 class FakeContenedor:
-    def __init__(self, nombre, status="running", labels=None):
+    def __init__(self, nombre, status="running", labels=None, arranco="2026-11-01T10:00:00.1Z"):
         self.name = nombre
         self.status = status
         self.labels = {"todoconta.agente": "1"} if labels is None else labels
         self.arrancado = False
+        self.detenido = False
+        self.attrs = {
+            "Config": {"Env": [f"SAT_AGENT_TOKEN=tok-{nombre}", "SAT_DM_SECRETS_KEY=x"]},
+            "State": {"StartedAt": arranco},
+        }
 
     def start(self):
         self.status = "running"
         self.arrancado = True
+
+    def stop(self, timeout=None):
+        self.status = "exited"
+        self.detenido = True
+
+    def reload(self):
+        pass
 
 
 class FakeContenedores:
@@ -839,3 +860,105 @@ def test_google_tiene_limite_por_ip(client, prov):
     )
     assert r.status_code == 429
 
+
+
+# ---------------------------------------------------------------------------
+# Cuentas que pagan: el tope no las frena
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("plan", ["premium", "founder"])
+def test_capacidad_llena_no_frena_a_quien_paga(client, dk, http, alertas, plan):
+    for n in ("agente-aaa", "agente-bbb"):
+        dk.containers.items[n] = FakeContenedor(n)
+    http.plan = plan
+    r = client.post(
+        "/provision/otp-verify",
+        json={"email": f"pago-{plan}@despacho.mx", "token": "123456"},
+        headers=_ip(70),
+    )
+    assert r.status_code == 200
+    assert len(dk.containers.creados) == 1
+    # No es una cuenta en espera: no se avisa de capacidad llena.
+    assert alertas == []
+
+
+def test_capacidad_llena_sigue_frenando_la_prueba(client, dk, http, alertas):
+    for n in ("agente-aaa", "agente-bbb"):
+        dk.containers.items[n] = FakeContenedor(n)
+    http.plan = "trial"
+    r = client.post(
+        "/provision/otp-verify",
+        json={"email": "prueba@despacho.mx", "token": "123456"},
+        headers=_ip(71),
+    )
+    assert r.status_code == 503
+    assert r.json()["motivo"] == "capacidad"
+
+
+# ---------------------------------------------------------------------------
+# Limpieza: detener espacios de cuentas sin plan
+# ---------------------------------------------------------------------------
+
+
+def test_revisar_detiene_solo_cuentas_sin_plan(prov, dk, http):
+    casos = {
+        "agente-vencida": {"authenticated": True, "plan": "free"},
+        "agente-sin-sesion": {"authenticated": False},
+        "agente-paga": {"authenticated": True, "plan": "premium"},
+        "agente-prueba": {"authenticated": True, "plan": "trial"},
+        "agente-equipo": {"authenticated": True, "plan": "free", "premium_features_unlocked": True},
+        # No pudo refrescar contra todoconta-apps: no se sabe, no se toca.
+        "agente-offline": {"authenticated": True, "plan": "free", "stale": True, "offline": True},
+    }
+    for nombre, lic in casos.items():
+        dk.containers.items[nombre] = FakeContenedor(nombre)
+        http.licencias_agente[nombre] = lic
+    # Un agente que no contesta tampoco se toca.
+    dk.containers.items["agente-mudo"] = FakeContenedor("agente-mudo")
+
+    detenidos = prov.revisar_agentes()
+
+    assert sorted(detenidos) == ["agente-sin-sesion", "agente-vencida"]
+    for nombre, cont in dk.containers.items.items():
+        assert cont.detenido is (nombre in detenidos), nombre
+
+
+def test_revisar_respeta_piloto_recien_arrancados_y_ajenos(prov, dk, http):
+    sin_plan = {"authenticated": True, "plan": "free"}
+    dk.containers.items["agente-piloto"] = FakeContenedor("agente-piloto")
+    # Recién creado: todavía no recibe la sesión (adopt-session).
+    dk.containers.items["agente-nuevo"] = FakeContenedor(
+        "agente-nuevo", arranco="2999-01-01T00:00:00.0Z"
+    )
+    dk.containers.items["traefik"] = FakeContenedor("traefik", labels={})
+    dk.containers.items["agente-parado"] = FakeContenedor("agente-parado", status="exited")
+    for nombre in dk.containers.items:
+        http.licencias_agente[nombre] = sin_plan
+
+    assert prov.revisar_agentes() == []
+    assert not any(c.detenido for c in dk.containers.items.values())
+
+
+def test_revisar_no_hace_nada_sin_exigir_licencia(prov, dk, http, monkeypatch):
+    monkeypatch.setattr(prov, "EXIGIR_LICENCIA", False)
+    dk.containers.items["agente-vencida"] = FakeContenedor("agente-vencida")
+    http.licencias_agente["agente-vencida"] = {"authenticated": True, "plan": "free"}
+    assert prov.revisar_agentes() == []
+
+
+def test_detenido_por_la_limpieza_vuelve_a_entrar_al_pagar(prov, client, dk, http, alertas):
+    # Tope lleno + su espacio detenido por la limpieza: al volver con plan entra.
+    for n in ("agente-aaa", "agente-bbb"):
+        dk.containers.items[n] = FakeContenedor(n)
+    propio = _nombre_contenedor(prov, "regresa@despacho.mx")
+    dk.containers.items[propio] = FakeContenedor(propio, status="exited")
+    http.plan = "premium"
+    r = client.post(
+        "/provision/login-password",
+        json={"email": "regresa@despacho.mx", "password": "secreta123"},
+        headers=_ip(72),
+    )
+    assert r.status_code == 200
+    assert dk.containers.items[propio].arrancado is True
+    assert dk.containers.creados == []

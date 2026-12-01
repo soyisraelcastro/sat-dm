@@ -7,6 +7,9 @@
 #   ./actualizar-agentes.sh [imagen]     # default: todoconta/agente:dev
 #
 # Solo toca contenedores con el label todoconta.agente=1 (los del provisioner).
+# Un agente detenido (el provisioner detiene los de cuentas sin plan) se recrea
+# con la imagen nueva pero se queda detenido: arrancarlo aquí volvería a llenar
+# el tope MAX_AGENTES. El siguiente login con plan lo arranca.
 # El piloto (docker-compose.piloto.yml) se actualiza con su propio compose.
 set -euo pipefail
 
@@ -28,6 +31,7 @@ for c in $contenedores; do
   TOKEN=$(env_de SAT_AGENT_TOKEN)
   KEY=$(env_de SAT_DM_SECRETS_KEY)
   CORS=$(env_de SAT_DM_CORS_ORIGINS)
+  ESTADO=$(docker inspect "$c" --format '{{.State.Status}}')
 
   if [ -z "$TOKEN" ] || [ -z "$KEY" ]; then
     echo "  ✗ sin envs esperadas; lo salto (revisar a mano)"
@@ -36,7 +40,7 @@ for c in $contenedores; do
 
   docker rm -f "$c" >/dev/null
 
-  docker run -d --name "$c" \
+  docker create --name "$c" \
     --network "$RED" \
     --restart unless-stopped \
     --memory 1g \
@@ -56,7 +60,12 @@ for c in $contenedores; do
     -l "todoconta.agente=1" \
     "$IMAGEN" >/dev/null
 
-  echo "  ✓ recreado con $IMAGEN"
+  if [ "$ESTADO" = running ]; then
+    docker start "$c" >/dev/null
+    echo "  ✓ recreado con $IMAGEN"
+  else
+    echo "  ✓ recreado con $IMAGEN (se queda detenido: estaba $ESTADO)"
+  fi
 done
 
 echo

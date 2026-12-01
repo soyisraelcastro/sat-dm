@@ -15,7 +15,13 @@ con `motivo: "sin_plan"` y la sesión del usuario para que el login de la web
 cobre directo contra todoconta-apps: el checkout de /suscripcion vive detrás
 del agente, que no se enciende sin plan. Antiabuso: límite por IP y por correo,
 dominios de correo desechables bloqueados y un tope de contenedores NUEVOS
-(`MAX_AGENTES`); quien ya tiene su espacio siempre entra.
+(`MAX_AGENTES`); quien ya tiene su espacio siempre entra, y quien ya paga
+(premium o fundador) también aunque el tope esté lleno.
+
+Limpieza: cada `REVISAR_AGENTES_CADA_MIN` se detienen los espacios de cuentas que
+ya no tienen plan (prueba vencida o sesión cerrada) para que no ocupen lugar en
+el tope. Se detienen, no se borran: si la cuenta vuelve con plan, su espacio
+arranca igual que antes, con sus datos.
 
 Acceso con Google en la web (PKCE): `/provision/oauth/start` arma la URL de
 `/authorize` de GoTrue con un redirect FIJO por env (`OAUTH_REDIRECT_WEB`,
@@ -44,6 +50,7 @@ import re
 import secrets
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -112,6 +119,9 @@ OAUTH_REDIRECT_WEB = os.environ.get(
 # inactivo usa ~55 MB, pero cada trabajo con Chromium puede llegar a 1 GB, así
 # que el default deja holgura en el VPS de 8 GB (ver deploy/vps/README.md).
 MAX_AGENTES = int(os.environ.get("MAX_AGENTES", "40"))
+# Cada cuántos minutos se detienen los espacios de cuentas sin plan (0 = nunca).
+# La primera revisión corre a los pocos minutos de arrancar el provisioner.
+REVISAR_AGENTES_CADA_MIN = int(os.environ.get("REVISAR_AGENTES_CADA_MIN", "360"))
 # Webhook opcional (Slack/Discord o similar) para avisar que se llenó el tope.
 ALERTA_WEBHOOK_URL = os.environ.get("ALERTA_WEBHOOK_URL", "").strip()
 # El provisioner solo es alcanzable detrás de Traefik: la IP del cliente viene
@@ -320,6 +330,16 @@ def _plan_da_acceso(lic: dict) -> bool:
     )
 
 
+# Planes de pago: abren espacio aunque el tope `MAX_AGENTES` esté lleno. El
+# trial no entra aquí: son cuentas nuevas, justo lo que el tope regula.
+PLANES_PAGADOS = ("premium", "founder")
+
+
+def _plan_pagado(lic: dict) -> bool:
+    """True si la licencia es de una cuenta que paga (o fundador)."""
+    return bool(lic.get("plan") in PLANES_PAGADOS or lic.get("is_founder"))
+
+
 MENSAJE_SIN_PLAN = (
     "Tu prueba de TodoConta terminó o tu plan no está activo. "
     "Elige tu plan para seguir en la web."
@@ -372,14 +392,17 @@ def _error_sin_plan(sesion: dict, lic: dict) -> ErrorProvision:
     return ErrorProvision(status_code=403, detail=MENSAJE_SIN_PLAN, motivo="sin_plan", extra=extra)
 
 
-def _validar_licencia(sesion: dict) -> None:
-    """403 "sin_plan" si la cuenta no tiene plan que dé acceso a la versión web."""
+def _validar_licencia(sesion: dict) -> dict:
+    """403 "sin_plan" si la cuenta no tiene plan que dé acceso a la versión web.
+
+    Devuelve la licencia (vacía si no se consultó: allow-list o kill switch).
+    """
     access_token = sesion["access_token"]
     email = sesion.get("email")
     if email and email.lower() in ALLOWLIST_EMAILS:
-        return
+        return {}
     if not EXIGIR_LICENCIA:
-        return
+        return {}
     try:
         resp = requests.get(
             LICENCIA_URL,
@@ -400,6 +423,7 @@ def _validar_licencia(sesion: dict) -> None:
         raise HTTPException(status_code=502, detail="No pudimos validar tu plan. Intenta más tarde.")
     if not _plan_da_acceso(lic):
         raise _error_sin_plan(sesion, lic)
+    return lic
 
 
 # ---------------------------------------------------------------------------
@@ -489,11 +513,13 @@ def _verificar_capacidad(cli) -> None:
         raise ErrorProvision(status_code=503, detail=MENSAJE_SIN_CAPACIDAD, motivo="capacidad")
 
 
-def _asegurar_agente(user_id: str) -> dict:
+def _asegurar_agente(user_id: str, pagado: bool = False) -> dict:
     """Crea (o arranca) el contenedor del usuario. Devuelve la derivación.
 
     El tope `MAX_AGENTES` solo frena la creación de contenedores NUEVOS: si el
-    usuario ya tiene el suyo (corriendo o detenido), siempre entra.
+    usuario ya tiene el suyo (corriendo o detenido), siempre entra. Una cuenta
+    que paga (`pagado`) tampoco se frena: el tope es para cuentas de prueba, y
+    un cliente que acaba de pagar no puede quedarse afuera.
     """
     import docker as docker_sdk
 
@@ -510,7 +536,16 @@ def _asegurar_agente(user_id: str) -> dict:
 
         # Antes de crear red o volumen: si no cabe, no se deja basura a medias.
         if cont is None:
-            _verificar_capacidad(cli)
+            if pagado:
+                corriendo = _agentes_corriendo(cli) if MAX_AGENTES > 0 else 0
+                if corriendo >= MAX_AGENTES > 0:
+                    logger.warning(
+                        "tope lleno (%s/%s), pero la cuenta paga: se abre su espacio",
+                        corriendo,
+                        MAX_AGENTES,
+                    )
+            else:
+                _verificar_capacidad(cli)
 
         try:
             cli.networks.get(RED_AGENTES)
@@ -559,6 +594,122 @@ def _asegurar_agente(user_id: str) -> dict:
         status_code=503,
         detail="Tu espacio está arrancando; intenta de nuevo en unos segundos.",
     )
+
+
+# ---------------------------------------------------------------------------
+# Limpieza: detener los espacios de cuentas sin plan
+# ---------------------------------------------------------------------------
+
+# El piloto (fase 1, compose propio) no lo maneja el provisioner.
+_NO_DETENER = {"agente-piloto"}
+# Un espacio recién arrancado todavía no recibe la sesión del usuario
+# (adopt-session) y contestaría "sin sesión": se deja en paz un rato.
+_GRACIA_ARRANQUE_S = 30 * 60
+_PRIMERA_REVISION_S = 5 * 60
+
+
+def _token_de(cont) -> Optional[str]:
+    """`SAT_AGENT_TOKEN` del contenedor (el provisioner lo puso al crearlo)."""
+    for par in (cont.attrs.get("Config") or {}).get("Env") or []:
+        if par.startswith("SAT_AGENT_TOKEN="):
+            return par.split("=", 1)[1]
+    return None
+
+
+def _arranco_hace_poco(cont, ahora: datetime) -> bool:
+    """True si el contenedor arrancó hace menos de `_GRACIA_ARRANQUE_S`."""
+    inicio = ((cont.attrs.get("State") or {}).get("StartedAt") or "")[:19]
+    try:
+        arranco = datetime.strptime(inicio, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return True  # sin fecha legible: mejor no tocarlo
+    return (ahora - arranco).total_seconds() < _GRACIA_ARRANQUE_S
+
+
+def _cuenta_sin_plan(nombre: str, token: str) -> Optional[bool]:
+    """¿La cuenta de este espacio ya no tiene plan? None si no se pudo saber.
+
+    Le pregunta al propio agente (`/auth/license?refresh=true`): tiene la
+    sesión del usuario y la misma lógica de licencia que la app, incluidos los
+    miembros de un equipo que heredan el plan del dueño. Ante cualquier duda
+    (agente que no contesta, licencia que no se pudo refrescar) devuelve None
+    y el espacio se queda como está.
+    """
+    try:
+        resp = requests.get(
+            f"http://{nombre}:8787/auth/license?refresh=true",
+            headers={"X-Agent-Token": token},
+            timeout=_TIMEOUT,
+        )
+    except requests.RequestException:
+        return None
+    if resp.status_code != 200:
+        return None
+    try:
+        lic = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(lic, dict):
+        return None
+    if lic.get("authenticated") is False:
+        # Sin sesión (cerró sesión o le venció): el espacio no puede hacer
+        # nada en segundo plano. Al volver a entrar, el login lo arranca.
+        return True
+    if lic.get("stale") or lic.get("offline"):
+        return None
+    return not _plan_da_acceso(lic)
+
+
+def revisar_agentes() -> list:
+    """Detiene los espacios corriendo cuya cuenta ya no tiene plan.
+
+    Detener no borra nada: el volumen y las claves siguen ahí, y el siguiente
+    login con plan lo vuelve a arrancar (`_asegurar_agente`). Devuelve los
+    nombres de los contenedores detenidos.
+    """
+    if not EXIGIR_LICENCIA:
+        return []  # beta abierta: sin plan también se entra, no hay qué limpiar
+    cli = _docker()
+    with _docker_lock:
+        corriendo = cli.containers.list(
+            filters={"label": "todoconta.agente=1", "status": "running"}
+        )
+    ahora = datetime.now(timezone.utc)
+    detenidos = []
+    for cont in corriendo:
+        nombre = cont.name
+        if nombre in _NO_DETENER or _arranco_hace_poco(cont, ahora):
+            continue
+        token = _token_de(cont)
+        if not token or _cuenta_sin_plan(nombre, token) is not True:
+            continue
+        with _docker_lock:
+            try:
+                cont.reload()
+                if cont.status != "running":
+                    continue
+                cont.stop(timeout=20)
+            except Exception:  # noqa: BLE001 — un contenedor no frena la revisión
+                logger.warning("no se pudo detener %s", nombre, exc_info=True)
+                continue
+        detenidos.append(nombre)
+    if detenidos:
+        logger.info(
+            "revisión de espacios: %s detenidos por cuenta sin plan (%s)",
+            len(detenidos),
+            ", ".join(detenidos),
+        )
+    return detenidos
+
+
+def _bucle_revision() -> None:
+    time.sleep(_PRIMERA_REVISION_S)
+    while True:
+        try:
+            revisar_agentes()
+        except Exception:  # noqa: BLE001 — el hilo no debe morir
+            logger.exception("falló la revisión de espacios")
+        time.sleep(REVISAR_AGENTES_CADA_MIN * 60)
 
 
 # ---------------------------------------------------------------------------
@@ -662,7 +813,16 @@ def _validar_correo_registro(email: str) -> None:
 # App
 # ---------------------------------------------------------------------------
 
-app = FastAPI(title="TodoConta — Provisioner", docs_url=None, redoc_url=None)
+@asynccontextmanager
+async def _ciclo_de_vida(_app):
+    if REVISAR_AGENTES_CADA_MIN > 0:
+        threading.Thread(target=_bucle_revision, name="revision-espacios", daemon=True).start()
+    yield
+
+
+app = FastAPI(
+    title="TodoConta — Provisioner", docs_url=None, redoc_url=None, lifespan=_ciclo_de_vida
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -732,8 +892,8 @@ def _aprovisionar(sesion: dict) -> dict:
     user_id = sesion["user_id"]
     if not user_id:
         raise HTTPException(status_code=401, detail="La sesión no es válida.")
-    _validar_licencia(sesion)
-    d = _asegurar_agente(user_id)
+    lic = _validar_licencia(sesion)
+    d = _asegurar_agente(user_id, pagado=_plan_pagado(lic))
     _registrar_login(user_id, sesion.get("email"), d["slug"])
     return {
         "base_url": f"{PUBLIC_BASE}/u/{d['slug']}",
