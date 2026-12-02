@@ -6,8 +6,11 @@ Organizado por canal de acceso:
 - ``portal/``     : scraping del portal (CIEC o e.firma) — CFDIs y documentos
                     (constancia de situación fiscal, opinión 32-D, ...).
 - ``core/``       : base compartida (config, FIEL, http_client).
-- ``utils/``      : parseo XML, metadata, organización, validación.
-- ``api/``        : servidores FastAPI (local y hosted).
+- ``utils/``      : parseo XML, metadata, organización, validación, listas 69/69-B.
+- ``procesador/`` : reportes de CFDIs, nómina y pagos (SQLite + Excel).
+- ``diot/``       : prellenado y TXT de carga masiva de la DIOT.
+- ``calculadoras/``: ISR, SBC, carga patronal, aguinaldo, finiquito, liquidación, PTU.
+- ``certifica/``  : solicitudes de e.firma y CSD (.req/.ren/.sdg).
 - ``cli/``        : interfaz de línea de comandos (``sat-dm``).
 
 API pública estable:
@@ -15,7 +18,10 @@ API pública estable:
     from sat_descarga import descargar_cfdi_ciec, descargar_cfdi_fiel   # portal (CFDIs)
     from sat_descarga import descargar_constancia_ciec, descargar_constancia_fiel
     from sat_descarga import descargar_opinion_ciec, descargar_opinion_fiel
+    from sat_descarga import consultar_rfcs, detectar_edos               # listas 69/69-B
 """
+
+__version__ = "3.0.0"
 
 from .webservice.client import descargar_cfdi, verificar_solicitud_existente
 from .core.fiel import FIEL
@@ -40,8 +46,9 @@ from .utils.csf_parser import DatosCsf, parsear_csf
 # Parser de la Opinión de Cumplimiento 32-D (sentido positiva/negativa + motivos).
 from .utils.opinion_parser import DatosOpinion, parsear_opinion
 
-# Listas negras del SAT (Art. 69 y 69-B). Cliente HTTP hacia todoconta-apps.
+# Listas negras del SAT (Art. 69 y 69-B), descargadas directo del SAT a un caché local.
 from .utils.listas_negras import (
+    actualizar_listas,
     MatchListaNegra,
     ListasMetadata,
     consultar_rfcs,
@@ -108,6 +115,7 @@ __all__ = [
     "DatosOpinion",
     "parsear_opinion",
     "MatchListaNegra",
+    "actualizar_listas",
     "ListasMetadata",
     "consultar_rfcs",
     "consultar_metadata",

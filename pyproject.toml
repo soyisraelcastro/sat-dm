@@ -4,8 +4,10 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sat-descarga-masiva"
-version = "2.6.1"
-description = "Cliente Python para descarga masiva de CFDIs del SAT"
+version = "3.0.0"
+description = "Cliente Python para el SAT (México): descarga masiva de CFDIs, portal, procesador, DIOT, calculadoras y listas 69/69-B"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
     "requests>=2.31.0",
@@ -20,23 +22,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-server = [
-    "fastapi>=0.104.0",
-    "uvicorn[standard]>=0.24.0",
-    "pydantic>=2.0.0",
-    "python-multipart>=0.0.6",
-    "supabase>=2.0.0",
-    "python-dotenv>=1.0.0",
-    # <3: sentry-sdk 3.0 (nov 2026) quitó `send_default_pii` y tumbaba el agente al
-    # arrancar (la imagen y los builds de escritorio instalan con pip, sin el lock).
-    "sentry-sdk[fastapi]>=2.0.0,<3",
-]
-dev = [
-    "pytest>=8.0.0",
-]
+# Portal del SAT (CIEC / e.firma): CFDIs, constancia, opinión 32-D, DIOT, CSD.
 ciec = [
     "playwright>=1.40.0",
     "pillow>=10.0.0",
+]
+dev = [
+    "pytest>=8.0.0",
 ]
 
 [project.scripts]

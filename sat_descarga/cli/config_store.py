@@ -418,11 +418,6 @@ def add_empresa(nombre: str, cer_path: str, key_path: str, password: str,
     fiel = FIEL(str(cer_src), str(key_src), password)
     rfc = fiel.rfc
 
-    # Las e.firmas de ejemplo del modo de grabación solo entran con el modo
-    # prendido (el SAT nunca las aceptaría).
-    from sat_descarga.demo.efirma import exigir_permitida
-    exigir_permitida(fiel)
-
     if rfc_esperado and rfc != rfc_esperado.strip().upper():
         raise ValueError(
             f"La e.firma corresponde al RFC {rfc}, no a {rfc_esperado.strip().upper()}. "

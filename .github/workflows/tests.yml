@@ -22,8 +22,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        # Usamos pyproject.toml como source of truth (incluye `openpyxl` del
-        # procesador y demás deps base). El extra `dev` instala pytest.
+        # pyproject.toml es la fuente de verdad; el extra `dev` instala pytest.
         run: pip install -e ".[dev]"
 
       - name: Run tests

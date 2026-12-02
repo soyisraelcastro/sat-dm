@@ -1,6 +1,6 @@
 """
 CLI: sat-dm listas-negras — Validación de RFCs contra las listas del SAT
-(Art. 69 y 69-B del CFF) consumiendo la API de todoconta-apps.
+(Art. 69 y 69-B del CFF), descargadas directo del SAT a un caché local.
 
 Tres modos:
   --rfc XXX                 → consulta un solo RFC
@@ -8,7 +8,7 @@ Tres modos:
   --desde-procesador        → cruza con el buffer del procesador (todos los emisores
                               y receptores cargados) — útil para detectar EDOS
 
-Requiere sesión iniciada en la app (Bearer guardado en el keyring).
+La primera consulta baja los listados (~45 MB); después se renuevan cada 7 días.
 """
 
 import csv
@@ -55,7 +55,7 @@ def listas_negras(rfc_unico, archivo, desde_procesador, force_refresh, salida):
     EFOS  = RFC en lista 69-B con situación Definitivo o Presunto.
     EDOS  = receptor de un CFDI cuyo emisor es EFOS (al cruzar con el buffer).
 
-    Requiere sesión iniciada en la app desktop (Bearer en keyring).
+    Los listados se bajan del SAT y se guardan en ~/.sat-descarga/listas.
     """
     from ..utils.listas_negras import consultar_rfcs, clasificar
 
