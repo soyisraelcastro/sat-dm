@@ -54,7 +54,13 @@ def test_parsear_69b_toma_la_fecha_segun_la_situacion():
     assert lista["PRE020202BB2"][0]["fecha_publicacion"] == "10/03/2026"
     assert lista["DES030303CC3"][0]["situacion"] == "Desvirtuado"
     assert lista["DES030303CC3"][0]["fecha_publicacion"] == "20/05/2019"
-    assert ln.fecha_corte_69b(CSV_69B) == "31 de octubre de 2026"
+    assert ln.fecha_corte_69b(CSV_69B) == "2026-10-31"
+
+
+def test_fecha_corte_69b_sin_fecha_reconocible():
+    assert ln.fecha_corte_69b('"Información actualizada al cierre del mes; ..."') is None
+    assert ln.fecha_corte_69b('"Información actualizada al 31 de brumario de 2026; ..."') is None
+    assert ln.fecha_corte_69b('"Información actualizada al 31 de febrero de 2026; ..."') is None
 
 
 def test_parsear_69b_sin_encabezado_falla():
@@ -92,7 +98,7 @@ def test_consultar_rfcs_clasifica(cache):
     assert ln.clasificar(por_rfc["FIR040404DD4"]) == "69"
     assert por_rfc["LIM070707GG7"].risk_level == "limpio"
     assert meta.record_count_69b == 3
-    assert meta.lista_69b_updated_at == "31 de octubre de 2026"
+    assert meta.lista_69b_updated_at == "2026-10-31"
 
 
 def test_rfc_generico_nunca_se_marca(cache):
