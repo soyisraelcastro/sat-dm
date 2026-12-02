@@ -4,43 +4,23 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sat-descarga-masiva"
-version = "2.6.1"
-description = "Cliente Python para descarga masiva de CFDIs del SAT"
+version = "3.0.0"
+description = "Cliente Python para el Web Service de Descarga Masiva de CFDIs del SAT (México)"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
     "requests>=2.31.0",
     "cryptography>=41.0.0",
     "lxml>=4.9.0",
     "urllib3>=2.0.0",
-    "click>=8.0.0",
-    "keyring>=24.0.0",
-    "openpyxl>=3.1.0",
-    "fpdf2>=2.7.0",
     "pdfplumber>=0.11.0",
 ]
 
 [project.optional-dependencies]
-server = [
-    "fastapi>=0.104.0",
-    "uvicorn[standard]>=0.24.0",
-    "pydantic>=2.0.0",
-    "python-multipart>=0.0.6",
-    "supabase>=2.0.0",
-    "python-dotenv>=1.0.0",
-    # <3: sentry-sdk 3.0 (nov 2026) quitó `send_default_pii` y tumbaba el agente al
-    # arrancar (la imagen y los builds de escritorio instalan con pip, sin el lock).
-    "sentry-sdk[fastapi]>=2.0.0,<3",
-]
 dev = [
     "pytest>=8.0.0",
 ]
-ciec = [
-    "playwright>=1.40.0",
-    "pillow>=10.0.0",
-]
-
-[project.scripts]
-sat-dm = "sat_descarga.cli.main:cli"
 
 [tool.hatch.build.targets.wheel]
 packages = ["sat_descarga"]

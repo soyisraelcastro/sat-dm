@@ -2,9 +2,6 @@
 """
 Ejemplo de uso de sat_descarga como librería Python.
 
-Para el CLI interactivo multi-empresa, usa:
-    uv run python sat_dm.py descargar
-
 Este script muestra cómo usar la API directamente.
 """
 

@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import List
 from lxml import etree
 
-from .. import demo
 from ..core.config import ENDPOINTS, SOAP_ACTIONS
 from ..core.fiel import FIEL
 from ..core.http_client import make_request
@@ -54,11 +53,7 @@ def descargar_paquete(
     """
     logger.info("[Descarga] Descargando paquete %s ...", package_id)
 
-    if demo.aplica(rfc_solicitante):  # modo de grabación: empresa de demo, sin SAT
-        from ..demo import sat as sat_demo
-        zip_bytes = sat_demo.paquete_zip(rfc_solicitante, package_id)
-    else:
-        zip_bytes = _pedir_paquete(token, rfc_solicitante, package_id, fiel)
+    zip_bytes = _pedir_paquete(token, rfc_solicitante, package_id, fiel)
 
     out_dir = Path(directorio_salida)
     out_dir.mkdir(parents=True, exist_ok=True)
