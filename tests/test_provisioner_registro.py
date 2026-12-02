@@ -48,6 +48,8 @@ def prov(tmp_path_factory):
         "SAT_DM_MASTER_KEY": base64.b64encode(b"k" * 32).decode(),
         "REGISTRO_PATH": str(tmp_path_factory.mktemp("registro") / "registry.json"),
         "MAX_AGENTES": "2",
+        # Sin memoria medible: cada prueba que la necesite apunta a su archivo.
+        "MEMINFO_PATH": str(tmp_path_factory.mktemp("meminfo") / "no-existe"),
         # Sin el hilo de limpieza en las pruebas: se llama a mano.
         "REVISAR_AGENTES_CADA_MIN": "0",
         "EXIGIR_LICENCIA": "1",
@@ -962,3 +964,127 @@ def test_detenido_por_la_limpieza_vuelve_a_entrar_al_pagar(prov, client, dk, htt
     assert r.status_code == 200
     assert dk.containers.items[propio].arrancado is True
     assert dk.containers.creados == []
+
+
+# ---------------------------------------------------------------------------
+# Freno por memoria disponible del host
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def meminfo(prov, tmp_path, monkeypatch):
+    """Escribe un /proc/meminfo falso con MemAvailable en MB."""
+    ruta = tmp_path / "meminfo"
+    monkeypatch.setattr(prov, "MEMINFO_PATH", ruta)
+    monkeypatch.setattr(prov, "MIN_MEMORIA_LIBRE_MB", 1536)
+
+    def poner(mb: int) -> None:
+        ruta.write_text(
+            f"MemTotal:        8000000 kB\nMemFree:          100000 kB\nMemAvailable:   {mb * 1024} kB\n"
+        )
+
+    return poner
+
+
+def test_poca_memoria_frena_espacios_nuevos(client, dk, alertas, meminfo):
+    meminfo(1000)
+    r = client.post(
+        "/provision/otp-verify",
+        json={"email": "poca@despacho.mx", "token": "123456"},
+        headers=_ip(80),
+    )
+    assert r.status_code == 503
+    assert r.json()["motivo"] == "capacidad"
+    assert dk.containers.creados == []
+    assert len(alertas) == 1 and "memoria" in alertas[0]
+
+
+def test_con_memoria_entran_aunque_haya_muchos_espacios(client, dk, alertas, meminfo, prov, monkeypatch):
+    # El conteo ya no es el freno principal: sin techo, solo cuenta la memoria.
+    monkeypatch.setattr(prov, "MAX_AGENTES", 0)
+    for n in range(30):
+        dk.containers.items[f"agente-{n}"] = FakeContenedor(f"agente-{n}")
+    meminfo(3000)
+    r = client.post(
+        "/provision/otp-verify",
+        json={"email": "holgada@despacho.mx", "token": "123456"},
+        headers=_ip(81),
+    )
+    assert r.status_code == 200
+    assert len(dk.containers.creados) == 1
+    assert alertas == []
+
+
+def test_poca_memoria_no_frena_a_quien_paga(client, dk, http, alertas, meminfo):
+    meminfo(500)
+    http.plan = "premium"
+    r = client.post(
+        "/provision/otp-verify",
+        json={"email": "paga-poca@despacho.mx", "token": "123456"},
+        headers=_ip(82),
+    )
+    assert r.status_code == 200
+    assert len(dk.containers.creados) == 1
+    assert alertas == []
+
+
+def test_meminfo_ilegible_no_frena(prov, dk, monkeypatch, tmp_path):
+    ruta = tmp_path / "meminfo"
+    ruta.write_text("basura\n")
+    monkeypatch.setattr(prov, "MEMINFO_PATH", ruta)
+    assert prov._memoria_disponible_mb() is None
+    assert prov._motivo_sin_lugar(dk) is None
+
+
+# ---------------------------------------------------------------------------
+# Acceso web por capacidades.web (fundadores solo escritorio)
+# ---------------------------------------------------------------------------
+
+
+def test_fundador_sin_web_recibe_aviso_de_escritorio(client, dk, http):
+    http.plan = "founder"
+    http.licencia_extra = {"is_founder": True, "capacidades": {"web": False}}
+    r = client.post(
+        "/provision/otp-verify",
+        json={"email": "fundador@despacho.mx", "token": "123456"},
+        headers=_ip(83),
+    )
+    assert r.status_code == 403
+    cuerpo = r.json()
+    assert cuerpo["motivo"] == "sin_plan"
+    assert "escritorio" in cuerpo["detail"]
+    # Puede elegir un plan desde el login, igual que una prueba vencida.
+    assert cuerpo["sesion_pago"]["access_token"]
+    assert dk.containers.creados == []
+
+
+def test_excepcion_web_abre_aunque_el_plan_no_la_traiga(client, dk, http):
+    # plan_overrides.capacidades.web = true (desde el CRM) ya viene resuelto.
+    http.plan = "founder"
+    http.licencia_extra = {"is_founder": True, "capacidades": {"web": True}}
+    r = client.post(
+        "/provision/otp-verify",
+        json={"email": "daniel@despacho.mx", "token": "123456"},
+        headers=_ip(84),
+    )
+    assert r.status_code == 200
+
+
+def test_licencia_sin_capacidades_usa_la_regla_de_antes(prov):
+    assert prov._plan_da_acceso({"plan": "founder", "is_founder": True}) is True
+    assert prov._plan_da_acceso({"plan": "free"}) is False
+    assert prov._plan_da_acceso({"plan": "free", "capacidades": {"exportar": True}}) is False
+    assert prov._plan_da_acceso({"plan": "trial", "capacidades": {"web": "si"}}) is True
+
+
+def test_revisar_detiene_fundador_sin_web(prov, dk, http):
+    casos = {
+        "agente-fundador": {"authenticated": True, "plan": "founder", "is_founder": True,
+                            "capacidades": {"web": False}},
+        "agente-fundador-ia": {"authenticated": True, "plan": "founder", "is_founder": True,
+                               "capacidades": {"web": True}},
+    }
+    for nombre, lic in casos.items():
+        dk.containers.items[nombre] = FakeContenedor(nombre)
+        http.licencias_agente[nombre] = lic
+    assert prov.revisar_agentes() == ["agente-fundador"]

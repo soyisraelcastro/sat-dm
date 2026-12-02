@@ -23,6 +23,15 @@ _Cambios mergeados a `main` aún no etiquetados; el release de la semana los pro
   vencidas. El provisioner revisa cada 6 h (`REVISAR_AGENTES_CADA_MIN`) y detiene, sin borrar, los
   espacios cuya cuenta ya no tiene plan o cerró sesión; al volver con plan, el login los arranca con
   sus datos. `actualizar-agentes.sh` recrea los detenidos sin arrancarlos.
+- **Web: el freno de espacios nuevos mide la memoria, no cuenta contenedores.** Un espacio sin
+  usarse ocupa ~40 MB, así que contar contenedores frenaba mucho antes de que el VPS se llenara.
+  Ahora el provisioner deja de abrir espacios nuevos de prueba cuando la memoria disponible baja
+  de `MIN_MEMORIA_LIBRE_MB` (1,536 MB); `MAX_AGENTES` sube a 100 y queda como techo duro.
+- **Web: fundadores solo en la app de escritorio.** El provisioner (y la limpieza de espacios) ahora
+  respeta `capacidades.web` de la licencia. Un fundador sin un plan pagado que incluya la web ve
+  "Tu licencia de fundador es para la app de escritorio" y puede elegir un plan desde el login. Las
+  excepciones por cuenta se dan desde el CRM (`plan_overrides`). Licencias sin `capacidades` siguen
+  con la regla de antes.
 
 ## [2.6.1] - 2026-11-27
 

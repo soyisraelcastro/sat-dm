@@ -59,7 +59,8 @@ AGENTE_IMAGEN=todoconta/agente:dev
 # ALLOWLIST_EMAILS=correo1@x.mx,correo2@x.mx   # beta cerrada
 # EXIGIR_LICENCIA=0                            # kill switch (beta)
 # CORS_ORIGINS=https://app.todoconta.com,https://<preview>.vercel.app
-# MAX_AGENTES=40                               # tope de espacios NUEVOS (ver "Registro desde la web")
+# MIN_MEMORIA_LIBRE_MB=1536                    # freno de espacios NUEVOS por memoria (ver "Registro desde la web")
+# MAX_AGENTES=100                              # techo duro de agentes corriendo
 # ALERTA_WEBHOOK_URL=https://hooks...          # aviso cuando se llena el tope
 EOF
 chmod 600 .env
@@ -77,8 +78,9 @@ espacio, igual que un login.
 
 | Env | Default | Qué hace |
 |---|---|---|
-| `MAX_AGENTES` | `40` | Tope de agentes **corriendo** para abrir espacios NUEVOS (`0` = sin tope). Quien ya tiene contenedor, aunque esté detenido, siempre entra, y quien paga (premium o fundador) también. Solo frena cuentas de prueba: con el tope lleno responde 503 `{"detail", "motivo": "capacidad"}` y la UI ofrece la app de escritorio. |
-| `REVISAR_AGENTES_CADA_MIN` | `360` | Cada cuánto se detienen los espacios de cuentas sin plan (prueba vencida o sin sesión), para que no ocupen lugar en el tope (`0` = nunca). La primera revisión corre 5 min después de arrancar el provisioner. Le pregunta a cada agente su `/auth/license?refresh=true`; si no contesta o no pudo confirmar con todoconta-apps, no lo toca. Respeta `agente-piloto` y los arrancados hace menos de 30 min. Detener no borra: el siguiente login con plan lo arranca con sus datos. Queda en los logs (`revisión de espacios: N detenidos`). |
+| `MIN_MEMORIA_LIBRE_MB` | `1536` | Freno principal para abrir espacios NUEVOS: si la memoria disponible del host (`MemAvailable` de `/proc/meminfo`, que el contenedor ve igual que el host) baja de este valor, no se abren espacios nuevos (`0` = no medir; si no se puede leer, no frena). Un agente inactivo usa ~40 MB y un trabajo con Chromium hasta 1 GB, así que el mínimo deja lugar para picos. Quien ya tiene contenedor siempre entra, y quien paga (premium o fundador con web) también. Solo frena cuentas de prueba: responde 503 `{"detail", "motivo": "capacidad"}`, la UI ofrece la app de escritorio y llega la alerta con la memoria que había. |
+| `MAX_AGENTES` | `100` | Techo duro de agentes **corriendo** para abrir espacios NUEVOS (`0` = sin techo), por si la memoria no se pudiera medir. Mismas excepciones que el freno por memoria. |
+| `REVISAR_AGENTES_CADA_MIN` | `360` | Cada cuánto se detienen los espacios de cuentas sin plan (prueba vencida o sin sesión), para que no ocupen memoria (`0` = nunca). La primera revisión corre 5 min después de arrancar el provisioner. Le pregunta a cada agente su `/auth/license?refresh=true`; si no contesta o no pudo confirmar con todoconta-apps, no lo toca. Respeta `agente-piloto` y los arrancados hace menos de 30 min. Detener no borra: el siguiente login con plan lo arranca con sus datos. Queda en los logs (`revisión de espacios: N detenidos`). |
 | `ALERTA_WEBHOOK_URL` | vacío | Webhook (Slack, Discord o similar) que recibe `{"text", "content"}` cuando se llena el tope. Máximo un aviso cada 10 min. Además queda un `WARNING` en los logs. |
 | `DOMINIOS_DESECHABLES` | lista corta en `main.py` | Dominios de correo temporal que no pueden registrarse (separados por coma; reemplaza la lista). También bloquea sus subdominios. El login no se ve afectado. |
 | `RATE_MAX_CORREO` | `8` | Intentos por correo cada 10 min (envío, reenvío y verificación), además de los 8 por IP cada 5 min. |

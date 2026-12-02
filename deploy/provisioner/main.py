@@ -14,9 +14,15 @@ validación, igual que en la desktop. Sin plan (prueba terminada) responde 403
 con `motivo: "sin_plan"` y la sesión del usuario para que el login de la web
 cobre directo contra todoconta-apps: el checkout de /suscripcion vive detrás
 del agente, que no se enciende sin plan. Antiabuso: límite por IP y por correo,
-dominios de correo desechables bloqueados y un tope de contenedores NUEVOS
-(`MAX_AGENTES`); quien ya tiene su espacio siempre entra, y quien ya paga
-(premium o fundador) también aunque el tope esté lleno.
+dominios de correo desechables bloqueados y un freno para espacios NUEVOS: la
+memoria disponible del host (`MIN_MEMORIA_LIBRE_MB`) y un techo de contenedores
+(`MAX_AGENTES`). Quien ya tiene su espacio siempre entra, y quien ya paga
+(premium o fundador) también aunque el host esté lleno.
+
+Acceso a la web: manda `capacidades.web` de la licencia (planes v3), que ya trae
+las excepciones por cuenta (`plan_overrides`, se editan desde el CRM). Así un
+fundador sin plan pagado usa solo la app de escritorio. Una licencia sin
+`capacidades` (backend viejo) usa la regla de antes por `plan`.
 
 Limpieza: cada `REVISAR_AGENTES_CADA_MIN` se detienen los espacios de cuentas que
 ya no tienen plan (prueba vencida o sesión cerrada) para que no ocupen lugar en
@@ -114,11 +120,16 @@ OAUTH_REDIRECT_WEB = os.environ.get(
     "OAUTH_REDIRECT_WEB", "https://app.todoconta.com/acceso/google"
 ).strip()
 
-# Tope de contenedores de agente CORRIENDO para abrir espacios NUEVOS (0 = sin
-# tope). No aplica a quien ya tiene contenedor: ese siempre entra. Un agente
-# inactivo usa ~55 MB, pero cada trabajo con Chromium puede llegar a 1 GB, así
-# que el default deja holgura en el VPS de 8 GB (ver deploy/vps/README.md).
-MAX_AGENTES = int(os.environ.get("MAX_AGENTES", "40"))
+# Freno para abrir espacios NUEVOS (no aplica a quien ya tiene contenedor: ese
+# siempre entra). Lo que de verdad se acaba es la memoria: un agente inactivo usa
+# ~40 MB, pero cada trabajo con Chromium puede llegar a 1 GB. Por eso el freno
+# principal es la memoria disponible del host (MemAvailable de /proc/meminfo, que
+# dentro del contenedor es la del host): por debajo de `MIN_MEMORIA_LIBRE_MB` no
+# se abren espacios nuevos (0 = no medir). `MAX_AGENTES` queda como techo duro de
+# contenedores corriendo (0 = sin techo). Ver deploy/vps/README.md.
+MIN_MEMORIA_LIBRE_MB = int(os.environ.get("MIN_MEMORIA_LIBRE_MB", "1536"))
+MEMINFO_PATH = Path(os.environ.get("MEMINFO_PATH", "/proc/meminfo"))
+MAX_AGENTES = int(os.environ.get("MAX_AGENTES", "100"))
 # Cada cuántos minutos se detienen los espacios de cuentas sin plan (0 = nunca).
 # La primera revisión corre a los pocos minutos de arrancar el provisioner.
 REVISAR_AGENTES_CADA_MIN = int(os.environ.get("REVISAR_AGENTES_CADA_MIN", "360"))
@@ -317,12 +328,18 @@ PLANES_CON_ACCESO = ("trial", "premium", "founder")
 def _plan_da_acceso(lic: dict) -> bool:
     """True si la licencia que devolvió /api/desktop/license abre la web.
 
-    Ese endpoint expone `plan`, `is_founder` y `premium_features_unlocked` —
-    NO `subscription_active` ni `subscription_status`. Mirar esos dos (como se
-    hacía antes) dejaba muerta la rama del trial: quien estaba dentro de sus 15
-    días rebotaba con el mismo 403 que una cuenta sin plan, y como el checkout
-    vive detrás del agente, no tenía por dónde salir.
+    Manda `capacidades.web` (planes v3): ya resuelve fundadores solo escritorio,
+    planes pagados y las excepciones por cuenta (`plan_overrides`, desde el CRM).
+
+    Sin ese campo (backend viejo) se usa la regla de antes: `plan`,
+    `is_founder` y `premium_features_unlocked`, NO `subscription_active` ni
+    `subscription_status`. Mirar esos dos dejaba muerta la rama del trial: quien
+    estaba dentro de sus 15 días rebotaba con el mismo 403 que una cuenta sin
+    plan, y como el checkout vive detrás del agente, no tenía por dónde salir.
     """
+    caps = lic.get("capacidades")
+    if isinstance(caps, dict) and isinstance(caps.get("web"), bool):
+        return caps["web"]
     return bool(
         lic.get("plan") in PLANES_CON_ACCESO
         or lic.get("is_founder")
@@ -343,6 +360,11 @@ def _plan_pagado(lic: dict) -> bool:
 MENSAJE_SIN_PLAN = (
     "Tu prueba de TodoConta terminó o tu plan no está activo. "
     "Elige tu plan para seguir en la web."
+)
+# Fundador sin plan que dé web: su licencia es de la app de escritorio.
+MENSAJE_SOLO_ESCRITORIO = (
+    "Tu licencia de fundador es para la app de escritorio. "
+    "Para usar TodoConta en la web, elige un plan."
 )
 
 
@@ -389,7 +411,8 @@ def _error_sin_plan(sesion: dict, lic: dict) -> ErrorProvision:
     venta = _venta_de(lic)
     if venta:
         extra["venta"] = venta
-    return ErrorProvision(status_code=403, detail=MENSAJE_SIN_PLAN, motivo="sin_plan", extra=extra)
+    mensaje = MENSAJE_SOLO_ESCRITORIO if lic.get("is_founder") else MENSAJE_SIN_PLAN
+    return ErrorProvision(status_code=403, detail=mensaje, motivo="sin_plan", extra=extra)
 
 
 def _validar_licencia(sesion: dict) -> dict:
@@ -495,31 +518,50 @@ def _agentes_corriendo(cli) -> int:
     )
 
 
+def _memoria_disponible_mb() -> Optional[int]:
+    """MemAvailable del host en MB, o None si no se puede leer (no frena)."""
+    try:
+        for linea in MEMINFO_PATH.read_text().splitlines():
+            if linea.startswith("MemAvailable:"):
+                return int(linea.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        logger.warning("no se pudo leer la memoria disponible de %s", MEMINFO_PATH, exc_info=True)
+    return None
+
+
+def _motivo_sin_lugar(cli) -> Optional[str]:
+    """Por qué no cabe un espacio NUEVO (texto para logs y alerta), o None si cabe."""
+    if MIN_MEMORIA_LIBRE_MB > 0:
+        libre = _memoria_disponible_mb()
+        if libre is not None and libre < MIN_MEMORIA_LIBRE_MB:
+            return f"memoria disponible {libre} MB (mínimo {MIN_MEMORIA_LIBRE_MB} MB)"
+    if MAX_AGENTES > 0:
+        corriendo = _agentes_corriendo(cli)
+        if corriendo >= MAX_AGENTES:
+            return f"{corriendo}/{MAX_AGENTES} agentes corriendo"
+    return None
+
+
 def _verificar_capacidad(cli) -> None:
     """503 (motivo "capacidad") si ya no caben espacios NUEVOS en el host."""
-    if MAX_AGENTES <= 0:
+    motivo = _motivo_sin_lugar(cli)
+    if motivo is None:
         return
-    corriendo = _agentes_corriendo(cli)
-    if corriendo >= MAX_AGENTES:
-        logger.warning(
-            "capacidad llena: %s agentes corriendo (MAX_AGENTES=%s); una cuenta nueva quedó en espera",
-            corriendo,
-            MAX_AGENTES,
-        )
-        _alertar(
-            f"TodoConta: capacidad llena ({corriendo}/{MAX_AGENTES} agentes). "
-            "Una cuenta nueva no pudo abrir su espacio en la web."
-        )
-        raise ErrorProvision(status_code=503, detail=MENSAJE_SIN_CAPACIDAD, motivo="capacidad")
+    logger.warning("capacidad llena: %s; una cuenta nueva quedó en espera", motivo)
+    _alertar(
+        f"TodoConta: capacidad llena ({motivo}). "
+        "Una cuenta nueva no pudo abrir su espacio en la web."
+    )
+    raise ErrorProvision(status_code=503, detail=MENSAJE_SIN_CAPACIDAD, motivo="capacidad")
 
 
 def _asegurar_agente(user_id: str, pagado: bool = False) -> dict:
     """Crea (o arranca) el contenedor del usuario. Devuelve la derivación.
 
-    El tope `MAX_AGENTES` solo frena la creación de contenedores NUEVOS: si el
-    usuario ya tiene el suyo (corriendo o detenido), siempre entra. Una cuenta
-    que paga (`pagado`) tampoco se frena: el tope es para cuentas de prueba, y
-    un cliente que acaba de pagar no puede quedarse afuera.
+    El freno de capacidad (memoria y `MAX_AGENTES`) solo aplica a contenedores
+    NUEVOS: si el usuario ya tiene el suyo (corriendo o detenido), siempre
+    entra. Una cuenta que paga (`pagado`) tampoco se frena: el freno es para
+    cuentas de prueba, y un cliente que acaba de pagar no puede quedarse afuera.
     """
     import docker as docker_sdk
 
@@ -537,13 +579,9 @@ def _asegurar_agente(user_id: str, pagado: bool = False) -> dict:
         # Antes de crear red o volumen: si no cabe, no se deja basura a medias.
         if cont is None:
             if pagado:
-                corriendo = _agentes_corriendo(cli) if MAX_AGENTES > 0 else 0
-                if corriendo >= MAX_AGENTES > 0:
-                    logger.warning(
-                        "tope lleno (%s/%s), pero la cuenta paga: se abre su espacio",
-                        corriendo,
-                        MAX_AGENTES,
-                    )
+                motivo = _motivo_sin_lugar(cli)
+                if motivo is not None:
+                    logger.warning("capacidad llena (%s), pero la cuenta paga: se abre su espacio", motivo)
             else:
                 _verificar_capacidad(cli)
 
