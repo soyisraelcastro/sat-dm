@@ -20,16 +20,42 @@ Incluye además:
 - Lectura de la Constancia de Situación Fiscal y de la Opinión de Cumplimiento 32-D en PDF.
 - Generación de requerimientos de e.firma y de solicitudes de CSD.
 
+> **v3.0.0 (diciembre de 2026):** el repositorio quedó solo con la librería. La app de
+> escritorio, el CLI `sat-dm`, la descarga por portal (CIEC) y el servidor pasaron a un
+> proyecto aparte. Ver [Novedades de la v3](#novedades-de-la-v3).
+
 ## Requisitos
 
 - Python 3.10+
 - E.firma vigente (`.cer` + `.key` + contraseña)
 
+Todavía no está en PyPI. Se instala desde GitHub:
+
 ```bash
-pip install -e .
+pip install "git+https://github.com/soyisraelcastro/sat-dm.git"
 # o con uv
-uv pip install -e .
+uv pip install "git+https://github.com/soyisraelcastro/sat-dm.git"
 ```
+
+Para desarrollar:
+
+```bash
+git clone https://github.com/soyisraelcastro/sat-dm.git
+cd sat-dm
+pip install -e ".[dev]"
+```
+
+## La e.firma
+
+```python
+from sat_descarga import FIEL
+
+fiel = FIEL("mi_fiel.cer", "mi_fiel.key", "mi_contraseña")
+print(fiel.rfc, fiel.legal_name)
+print(fiel.vigente, fiel.not_valid_after, fiel.numero_serie)
+```
+
+Todas las funciones que reciben `cer_path`, `key_path` y `password` cargan la e.firma por ti.
 
 ## Descargar CFDIs
 
@@ -148,6 +174,29 @@ print(csf.rfc, csf.nombre)
 opinion = parsear_opinion("opinion.pdf")
 ```
 
+## Requerimientos de e.firma y CSD
+
+Genera los mismos archivos que la app Certifica del SAT, en Python puro. Cada función
+escribe la llave nueva (`.key`) y el requerimiento, y regresa sus rutas.
+
+```python
+from sat_descarga import (
+    FIEL,
+    generar_requerimiento_fiel,     # e.firma nueva: .key + .req
+    generar_renovacion_fiel,        # renovación de persona física: .key + .ren
+    generar_renovacion_fiel_moral,  # renovación de persona moral con su representante legal
+    generar_solicitud_csd,          # Certificado de Sello Digital: .key + .sdg
+)
+
+fiel = FIEL("mi_fiel.cer", "mi_fiel.key", "mi_contraseña")
+
+rutas = generar_renovacion_fiel(fiel, password="NuevaContraseña", salida_dir="./renovacion/")
+csd = generar_solicitud_csd(fiel, sucursal="MATRIZ", password="ContraseñaDelSello", salida_dir="./csd/")
+```
+
+Los archivos se suben en el portal del SAT (renovación y CSD) o se llevan a la cita
+(e.firma nueva).
+
 ## Flujo del Web Service
 
 ```
@@ -196,6 +245,34 @@ opinion = parsear_opinion("opinion.pdf")
 pip install -e ".[dev]"
 pytest -v
 ```
+
+## Novedades de la v3
+
+La v3.0.0 separa la librería del producto que se construyó encima de ella.
+
+**Se queda (y es la API pública):** el Web Service de Descarga Masiva, la e.firma, la
+validación de estatus, la metadata, el organizador, la lectura de CSF y Opinión 32-D y la
+generación de requerimientos (`certifica`).
+
+**Sale del paquete:** el CLI `sat-dm`, la descarga por portal con CIEC o e.firma (CFDI,
+constancia, opinión, declaraciones y DIOT con Playwright), el servidor FastAPI, el
+procesador de comprobantes, la DIOT, las calculadoras de nómina y la consulta de listas
+negras. Si tu código importaba `sat_descarga.portal`, `sat_descarga.cli` o
+`sat_descarga.api`, esos módulos ya no existen.
+
+Las funciones de arriba conservan su firma, así que el código que solo usa el Web Service
+sigue funcionando sin cambios.
+
+## Proyectos relacionados
+
+- [leyes-mx](https://github.com/soyisraelcastro/leyes-mx): leyes fiscales y laborales de
+  México en Markdown, un archivo por artículo, con servidor MCP para que los asistentes con
+  IA las consulten en local.
+
+## Créditos
+
+La generación de requerimientos (`sat_descarga/certifica`) está portada de
+[satcfdi](https://github.com/SAT-CFDI/python-satcfdi) (`satcfdi.certifica`, MIT).
 
 ## Notas
 
